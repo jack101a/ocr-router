@@ -5,12 +5,18 @@ Temporary deployment. Binds strictly to 127.0.0.1:8787. All state lives inside
 its own folder (tmp-ocr-router/). CPU-only, 1-thread local RapidOCR PP-OCRv5
 Devanagari + English models with on-demand loading, idle unload and malloc_trim.
 """
+
 from __future__ import annotations
 
 # Permanent 1-thread local mode: must be set BEFORE importing numpy/onnxruntime/rapidocr.
 import os
 
-for _thread_env in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+for _thread_env in (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+):
     os.environ[_thread_env] = "1"
 
 import asyncio
@@ -36,7 +42,7 @@ from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 from zoneinfo import ZoneInfo
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -206,12 +212,18 @@ CFG = Config(
     warm_tz=os.environ.get("WARM_TZ", "Asia/Kolkata") or "Asia/Kolkata",
     gemini_api_keys=_env_csv_keys("GEMINI_API_KEYS"),
     nvidia_api_keys=_env_csv_keys("NVIDIA_API_KEYS", "NVIDIA_API_KEY"),
-    gemini_api_base=os.environ.get("GEMINI_API_BASE", "https://generativelanguage.googleapis.com/v1beta").rstrip("/"),
+    gemini_api_base=os.environ.get(
+        "GEMINI_API_BASE", "https://generativelanguage.googleapis.com/v1beta"
+    ).rstrip("/"),
     nvidia_api_base=(_legacy_nvidia_api_base or _nvidia_integrate_base).rstrip("/"),
-    nvidia_models_base=os.environ.get("NVIDIA_MODELS_BASE", "https://integrate.api.nvidia.com/v1/models").rstrip("/"),
+    nvidia_models_base=os.environ.get(
+        "NVIDIA_MODELS_BASE", "https://integrate.api.nvidia.com/v1/models"
+    ).rstrip("/"),
     nvidia_cv_base=os.environ.get(
         "NVIDIA_CV_BASE", "https://ai.api.nvidia.com/v1/cv/nvidia/nemotron-ocr-v2"
-    ).strip().rstrip("/"),
+    )
+    .strip()
+    .rstrip("/"),
     nvidia_integrate_base=_nvidia_integrate_base,
     # Legacy NVIDIA_API_BASE acted as a prefix with "/{model}" appended. Only
     # honour that behaviour when the new explicit integrate URL is absent.
@@ -237,7 +249,9 @@ DEFAULT_SYSTEM_PROMPT = (
     "preserve line breaks, numbers, punctuation, and Indian-language text. "
     "Do not translate, summarize, explain, or invent content. Return only the extracted text."
 )
-DEFAULT_PROMPT = "Extract all readable text from this image verbatim. Return only the extracted text."
+DEFAULT_PROMPT = (
+    "Extract all readable text from this image verbatim. Return only the extracted text."
+)
 DEFAULT_GEMINI_MODELS = [
     DEFAULT_PRIMARY_MODEL,
     *DEFAULT_FALLBACK_MODELS,
@@ -319,7 +333,7 @@ def today_ist_str() -> str:
 
 def current_rss_mb() -> float:
     try:
-        with open("/proc/self/status", "r", encoding="utf-8") as fh:
+        with open("/proc/self/status", encoding="utf-8") as fh:
             for line in fh:
                 if line.startswith("VmRSS:"):
                     return int(line.split()[1]) / 1024.0
@@ -465,8 +479,11 @@ class Database:
         self._lock = threading.RLock()
         self._init_schema()
         self._seed(
-            seed_gemini, seed_nvidia, seed_user_key,
-            seed_user_key_hash=seed_user_key_hash, seed_user_key_hint=seed_user_key_hint,
+            seed_gemini,
+            seed_nvidia,
+            seed_user_key,
+            seed_user_key_hash=seed_user_key_hash,
+            seed_user_key_hint=seed_user_key_hint,
         )
 
     def _connect(self) -> sqlite3.Connection:
@@ -661,10 +678,14 @@ class Database:
                 raw[row["key"]] = row["value"]
         out: dict[str, Any] = {}
         try:
-            out["small_crop_max_pixels"] = max(1, int(raw.get("small_crop_max_pixels", DEFAULT_SETTINGS["small_crop_max_pixels"])))
+            out["small_crop_max_pixels"] = max(
+                1, int(raw.get("small_crop_max_pixels", DEFAULT_SETTINGS["small_crop_max_pixels"]))
+            )
         except (TypeError, ValueError):
             out["small_crop_max_pixels"] = int(DEFAULT_SETTINGS["small_crop_max_pixels"])
-        secondary = (raw.get("secondary_model") or raw.get("nvidia_model") or DEFAULT_NVIDIA_MODEL).strip() or DEFAULT_NVIDIA_MODEL
+        secondary = (
+            raw.get("secondary_model") or raw.get("nvidia_model") or DEFAULT_NVIDIA_MODEL
+        ).strip() or DEFAULT_NVIDIA_MODEL
         out["secondary_model"] = secondary
         out["nvidia_model"] = secondary
         out["pause_public_ocr"] = parse_bool(raw.get("pause_public_ocr", "false"))
@@ -714,7 +735,7 @@ class Database:
             rows = conn.execute("SELECT * FROM api_keys ORDER BY id ASC").fetchall()
         return [dict(r) for r in rows]
 
-    def get_key(self, key_id: int) -> Optional[dict[str, Any]]:
+    def get_key(self, key_id: int) -> dict[str, Any] | None:
         with self._db() as conn:
             row = conn.execute("SELECT * FROM api_keys WHERE id=?", (key_id,)).fetchone()
         return dict(row) if row else None
@@ -730,7 +751,7 @@ class Database:
             key_id = int(cur.lastrowid)
         return self.get_key(key_id) or {}
 
-    def update_key(self, key_id: int, updates: dict[str, Any]) -> Optional[dict[str, Any]]:
+    def update_key(self, key_id: int, updates: dict[str, Any]) -> dict[str, Any] | None:
         if not updates:
             return self.get_key(key_id)
         fields = []
@@ -756,7 +777,7 @@ class Database:
             cur = conn.execute("DELETE FROM api_keys WHERE id=?", (key_id,))
             return cur.rowcount > 0
 
-    def reset_key(self, key_id: int) -> Optional[dict[str, Any]]:
+    def reset_key(self, key_id: int) -> dict[str, Any] | None:
         with self._db() as conn:
             cur = conn.execute(
                 "UPDATE api_keys SET status='healthy', cooldown_until=0, last_error=NULL WHERE id=?",
@@ -766,7 +787,7 @@ class Database:
                 return None
         return self.get_key(key_id)
 
-    def eligible_keys(self, provider: str, now: Optional[float] = None) -> list[dict[str, Any]]:
+    def eligible_keys(self, provider: str, now: float | None = None) -> list[dict[str, Any]]:
         now = time.time() if now is None else now
         with self._db() as conn:
             conn.execute(
@@ -799,12 +820,14 @@ class Database:
             rows = conn.execute(sql).fetchall()
         return [dict(r) for r in rows]
 
-    def get_provider(self, slug: str) -> Optional[dict[str, Any]]:
+    def get_provider(self, slug: str) -> dict[str, Any] | None:
         with self._db() as conn:
             row = conn.execute("SELECT * FROM providers WHERE slug=?", (slug,)).fetchone()
         return dict(row) if row else None
 
-    def add_provider(self, slug: str, kind: str, base_url: str, enabled: bool = True) -> dict[str, Any]:
+    def add_provider(
+        self, slug: str, kind: str, base_url: str, enabled: bool = True
+    ) -> dict[str, Any]:
         with self._db() as conn:
             conn.execute(
                 "INSERT INTO providers(slug, kind, base_url, enabled, created_at) VALUES(?, ?, ?, ?, ?)",
@@ -812,7 +835,7 @@ class Database:
             )
         return self.get_provider(slug) or {}
 
-    def update_provider(self, slug: str, updates: dict[str, Any]) -> Optional[dict[str, Any]]:
+    def update_provider(self, slug: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         if not updates:
             return self.get_provider(slug)
         fields = []
@@ -916,11 +939,12 @@ class Database:
             key_id = int(cur.lastrowid)
             row = conn.execute(
                 "SELECT id, label, key_hint, enabled, created_at, last_used_at, request_count "
-                "FROM user_keys WHERE id=?", (key_id,)
+                "FROM user_keys WHERE id=?",
+                (key_id,),
             ).fetchone()
         return dict(row) if row else {}
 
-    def update_user_key(self, key_id: int, updates: dict[str, Any]) -> Optional[dict[str, Any]]:
+    def update_user_key(self, key_id: int, updates: dict[str, Any]) -> dict[str, Any] | None:
         fields = []
         values: list[Any] = []
         if "enabled" in updates:
@@ -938,7 +962,8 @@ class Database:
                 return None
             row = conn.execute(
                 "SELECT id, label, key_hint, enabled, created_at, last_used_at, request_count "
-                "FROM user_keys WHERE id=?", (key_id,)
+                "FROM user_keys WHERE id=?",
+                (key_id,),
             ).fetchone()
         return dict(row) if row else None
 
@@ -947,7 +972,7 @@ class Database:
             cur = conn.execute("DELETE FROM user_keys WHERE id=?", (key_id,))
             return cur.rowcount > 0
 
-    def verify_user_key(self, api_key: str) -> Optional[dict[str, Any]]:
+    def verify_user_key(self, api_key: str) -> dict[str, Any] | None:
         digest = hash_user_key(api_key)
         with self._db() as conn:
             row = conn.execute(
@@ -990,7 +1015,7 @@ class Database:
                 ),
             )
 
-    def today_stats(self, day: Optional[str] = None) -> list[dict[str, Any]]:
+    def today_stats(self, day: str | None = None) -> list[dict[str, Any]]:
         day = day or today_ist_str()
         with self._db() as conn:
             rows = conn.execute(
@@ -1008,7 +1033,9 @@ class Database:
 
 
 db = Database(
-    DB_PATH, CFG.gemini_api_keys, CFG.nvidia_api_keys,
+    DB_PATH,
+    CFG.gemini_api_keys,
+    CFG.nvidia_api_keys,
     seed_user_key=os.environ.get("OCR_API_KEY", "").strip(),
     seed_user_key_hash=CFG.legacy_key_hash,
     seed_user_key_hint=CFG.legacy_key_hint,
@@ -1022,7 +1049,7 @@ class ResponseCache:
     def __init__(self, max_items: int = CACHE_MAX_ITEMS, ttl_sec: float = CACHE_TTL_SEC):
         self.max_items = max_items
         self.ttl_sec = ttl_sec
-        self._data: "OrderedDict[str, tuple[dict[str, Any], float]]" = OrderedDict()
+        self._data: OrderedDict[str, tuple[dict[str, Any], float]] = OrderedDict()
         self._lock = threading.Lock()
 
     def _purge_locked(self, now: float) -> None:
@@ -1030,7 +1057,7 @@ class ResponseCache:
         for k in expired:
             self._data.pop(k, None)
 
-    def get(self, key: str) -> Optional[dict[str, Any]]:
+    def get(self, key: str) -> dict[str, Any] | None:
         now = time.monotonic()
         with self._lock:
             self._purge_locked(now)
@@ -1117,7 +1144,7 @@ class LocalEngine:
         txts = getattr(result, "txts", None) or ()
         scores = getattr(result, "scores", None) or ()
         lines: list[dict[str, Any]] = []
-        for txt, score in zip(txts, scores):
+        for txt, score in zip(txts, scores, strict=False):
             text = str(txt).strip()
             if not text:
                 continue
@@ -1156,11 +1183,14 @@ class LocalEngineManager:
         self.last_used[name] = time.time()
         log.info(
             "Loaded local engine=%s model=%s threads=1 load_s=%.2f rss_mb=%.1f",
-            name, engine.model_used, time.perf_counter() - t0, current_rss_mb(),
+            name,
+            engine.model_used,
+            time.perf_counter() - t0,
+            current_rss_mb(),
         )
         return engine
 
-    def _unload_sync(self, name: str, reason: str, idle_s: Optional[float] = None) -> bool:
+    def _unload_sync(self, name: str, reason: str, idle_s: float | None = None) -> bool:
         if name not in self.engines:
             return False
         del self.engines[name]
@@ -1171,12 +1201,18 @@ class LocalEngineManager:
         if reason == "idle":
             log.info(
                 "Idle unload engine=%s idle_s=%.1f rss_mb=%.1f malloc_trim=%s",
-                name, idle_s if idle_s is not None else 0.0, rss, "ok" if trimmed else "unavailable",
+                name,
+                idle_s if idle_s is not None else 0.0,
+                rss,
+                "ok" if trimmed else "unavailable",
             )
         else:
             log.info(
                 "Unloaded engine=%s reason=%s rss_mb=%.1f malloc_trim=%s",
-                name, reason, rss, "ok" if trimmed else "unavailable",
+                name,
+                reason,
+                rss,
+                "ok" if trimmed else "unavailable",
             )
         return True
 
@@ -1203,7 +1239,7 @@ class LocalEngineManager:
             try:
                 try:
                     await asyncio.wait_for(self.force_unload.wait(), timeout=1.0)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     pass
                 if self.force_unload.is_set():
                     self.force_unload.clear()
@@ -1213,7 +1249,8 @@ class LocalEngineManager:
                     continue
                 now = time.time()
                 idle_names = [
-                    name for name, used in list(self.last_used.items())
+                    name
+                    for name, used in list(self.last_used.items())
                     if name in self.engines and (now - used) >= self.idle_unload_sec
                 ]
                 if idle_names:
@@ -1221,8 +1258,14 @@ class LocalEngineManager:
                         now2 = time.time()
                         for name in list(idle_names):
                             used = self.last_used.get(name)
-                            if name in self.engines and used is not None and (now2 - used) >= self.idle_unload_sec:
-                                await asyncio.to_thread(self._unload_sync, name, "idle", now2 - used)
+                            if (
+                                name in self.engines
+                                and used is not None
+                                and (now2 - used) >= self.idle_unload_sec
+                            ):
+                                await asyncio.to_thread(
+                                    self._unload_sync, name, "idle", now2 - used
+                                )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # keep monitor alive
@@ -1375,7 +1418,7 @@ def _extract_gemini_text(data: Any) -> str:
     return "\n".join(pieces).strip()
 
 
-async def _gemini_text_trim(result: dict[str, Any], text: str, max_chars: int) -> Optional[str]:
+async def _gemini_text_trim(result: dict[str, Any], text: str, max_chars: int) -> str | None:
     """One fast text-only trim call using the same Gemini/Gemma model that answered."""
     import httpx
 
@@ -1422,7 +1465,9 @@ async def _gemini_text_trim(result: dict[str, Any], text: str, max_chars: int) -
     return None
 
 
-async def _openai_text_trim(provider_slug: str, result: dict[str, Any], text: str, max_chars: int) -> Optional[str]:
+async def _openai_text_trim(
+    provider_slug: str, result: dict[str, Any], text: str, max_chars: int
+) -> str | None:
     import httpx
 
     model = result.get("model_used") or db.get_settings()["secondary_model"]
@@ -1469,7 +1514,7 @@ async def _openai_text_trim(provider_slug: str, result: dict[str, Any], text: st
     return None
 
 
-async def trim_text_with_llm(result: dict[str, Any], text: str, max_chars: int) -> Optional[str]:
+async def trim_text_with_llm(result: dict[str, Any], text: str, max_chars: int) -> str | None:
     provider = result.get("provider")
     if provider == "gemini":
         return await _gemini_text_trim(result, text, max_chars)
@@ -1510,7 +1555,7 @@ async def apply_post_rules(text: str, rules: dict[str, Any], result: dict[str, A
 # ---------------------------------------------------------------------------
 # Cloud providers with SQLite key pool rotation
 # ---------------------------------------------------------------------------
-def _detect_mime(image_data: bytes, given: Optional[str]) -> str:
+def _detect_mime(image_data: bytes, given: str | None) -> str:
     if given and given.startswith("image/"):
         return given
     if image_data[:8] == b"\x89PNG\r\n\x1a\n":
@@ -1531,24 +1576,28 @@ def _is_daily_quota(body: str) -> bool:
     return ("per day" in t) or ("perday" in t) or ("daily" in t) or ("per_day" in t)
 
 
-def _provider_base_url(slug: str) -> Optional[str]:
+def _provider_base_url(slug: str) -> str | None:
     row = db.get_provider(slug)
     if row and row.get("enabled"):
         return str(row.get("base_url") or "").rstrip("/") or None
     return None
 
 
-def _gemini_models_payload(model: str, prompt_text: str, mime: str, image_b64: str) -> dict[str, Any]:
+def _gemini_models_payload(
+    model: str, prompt_text: str, mime: str, image_b64: str
+) -> dict[str, Any]:
     gen_cfg: dict[str, Any] = {"temperature": 0}
     if model.startswith("gemma"):
         gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}  # gemma: thinking OFF
     return {
-        "contents": [{
-            "parts": [
-                {"text": prompt_text},
-                {"inline_data": {"mime_type": mime, "data": image_b64}},
-            ]
-        }],
+        "contents": [
+            {
+                "parts": [
+                    {"text": prompt_text},
+                    {"inline_data": {"mime_type": mime, "data": image_b64}},
+                ]
+            }
+        ],
         "generationConfig": gen_cfg,
     }
 
@@ -1574,7 +1623,11 @@ async def call_gemini_models(
             failed_ids_this_model: set[int] = set()
             model_payload_problem = False
             while True:
-                eligible = [k for k in db.eligible_keys("gemini", time.time()) if k["id"] not in failed_ids_this_model]
+                eligible = [
+                    k
+                    for k in db.eligible_keys("gemini", time.time())
+                    if k["id"] not in failed_ids_this_model
+                ]
                 if not eligible:
                     break
                 key = eligible[0]
@@ -1605,11 +1658,19 @@ async def call_gemini_models(
                         db.mark_key_success(key["id"])
                         last_err = f"{model}: empty response"
                         model_payload_problem = True
-                        log.info("Gemini model=%s returned empty text key_label=%s; trying next", model, key["label"])
+                        log.info(
+                            "Gemini model=%s returned empty text key_label=%s; trying next",
+                            model,
+                            key["label"],
+                        )
                         break
                     db.mark_key_success(key["id"])
                     engine_used = "gemma" if model.startswith("gemma") else "gemini"
-                    lines = [{"text": ln.strip(), "confidence": 1.0} for ln in text.splitlines() if ln.strip()]
+                    lines = [
+                        {"text": ln.strip(), "confidence": 1.0}
+                        for ln in text.splitlines()
+                        if ln.strip()
+                    ]
                     log.info("Gemini model=%s ok key_label=%s", model, key["label"])
                     return {
                         "engine_used": engine_used,
@@ -1699,7 +1760,7 @@ async def call_openai_models(
     image_data: bytes,
     mime: str,
     prompt_text: str,
-    model: Optional[str] = None,
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Generic OpenAI-compatible chat-completions adapter for any registered provider."""
     import httpx
@@ -1715,13 +1776,15 @@ async def call_openai_models(
     url = _openai_chat_url(base)
     payload = {
         "model": model,
-        "messages": [{
-            "role": "user",
-            "content": [
-                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
-                {"type": "text", "text": prompt_text},
-            ],
-        }],
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+                    {"type": "text", "text": prompt_text},
+                ],
+            }
+        ],
         "max_tokens": 1024,
         "temperature": 0,
     }
@@ -1731,7 +1794,11 @@ async def call_openai_models(
     timeout = httpx.Timeout(60.0, connect=10.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
         while True:
-            eligible = [k for k in db.eligible_keys(provider_slug, time.time()) if k["id"] not in failed_ids_this_model]
+            eligible = [
+                k
+                for k in db.eligible_keys(provider_slug, time.time())
+                if k["id"] not in failed_ids_this_model
+            ]
             if not eligible:
                 break
             key = eligible[0]
@@ -1760,9 +1827,18 @@ async def call_openai_models(
                 db.mark_key_success(key["id"])
                 if not text:
                     last_err = f"{provider_slug}: empty response"
-                    log.info("%s model=%s returned empty text key_label=%s", provider_slug, model, key["label"])
+                    log.info(
+                        "%s model=%s returned empty text key_label=%s",
+                        provider_slug,
+                        model,
+                        key["label"],
+                    )
                     break
-                lines = [{"text": ln.strip(), "confidence": 1.0} for ln in text.splitlines() if ln.strip()]
+                lines = [
+                    {"text": ln.strip(), "confidence": 1.0}
+                    for ln in text.splitlines()
+                    if ln.strip()
+                ]
                 log.info("%s model=%s ok key_label=%s", provider_slug, model, key["label"])
                 return {
                     "engine_used": provider_slug,
@@ -1867,7 +1943,7 @@ async def call_nvidia_models(
     image_data: bytes,
     mime: str,
     prompt_text: str,
-    model: Optional[str] = None,
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Model-aware NVIDIA adapter supporting both public NIM endpoints.
 
@@ -1895,13 +1971,15 @@ async def call_nvidia_models(
         url = _nvidia_chat_url(model)
         payload = {
             "model": model,
-            "messages": [{
-                "role": "user",
-                "content": [
-                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
-                    {"type": "text", "text": prompt_text},
-                ],
-            }],
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+                        {"type": "text", "text": prompt_text},
+                    ],
+                }
+            ],
             "max_tokens": 1024,
             "temperature": 0,
         }
@@ -1911,7 +1989,9 @@ async def call_nvidia_models(
     timeout = httpx.Timeout(60.0, connect=10.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
         while True:
-            eligible = [k for k in db.eligible_keys("nvidia", time.time()) if k["id"] not in failed_ids]
+            eligible = [
+                k for k in db.eligible_keys("nvidia", time.time()) if k["id"] not in failed_ids
+            ]
             if not eligible:
                 break
             key = eligible[0]
@@ -1933,7 +2013,11 @@ async def call_nvidia_models(
                         text, lines = _extract_nvidia_cv_text(resp.json())
                     else:
                         text = _extract_nvidia_chat_text(resp.json())
-                        lines = [{"text": ln.strip(), "confidence": 1.0} for ln in text.splitlines() if ln.strip()]
+                        lines = [
+                            {"text": ln.strip(), "confidence": 1.0}
+                            for ln in text.splitlines()
+                            if ln.strip()
+                        ]
                 except Exception:
                     db.mark_key_error(key["id"], "malformed response")
                     failed_ids.add(key["id"])
@@ -1942,9 +2026,16 @@ async def call_nvidia_models(
                 db.mark_key_success(key["id"])
                 if not text:
                     last_err = f"{model}: empty response"
-                    log.info("NVIDIA model=%s returned empty text key_label=%s", model, key["label"])
+                    log.info(
+                        "NVIDIA model=%s returned empty text key_label=%s", model, key["label"]
+                    )
                     break
-                log.info("NVIDIA model=%s endpoint=%s ok key_label=%s", model, "cv" if is_cv else "integrate", key["label"])
+                log.info(
+                    "NVIDIA model=%s endpoint=%s ok key_label=%s",
+                    model,
+                    "cv" if is_cv else "integrate",
+                    key["label"],
+                )
                 return {
                     "engine_used": "nvidia",
                     "model_used": model,
@@ -2020,7 +2111,9 @@ async def call_mistral_ocr(
     timeout = httpx.Timeout(60.0, connect=10.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
         while True:
-            eligible = [k for k in db.eligible_keys("mistral", time.time()) if k["id"] not in failed_ids]
+            eligible = [
+                k for k in db.eligible_keys("mistral", time.time()) if k["id"] not in failed_ids
+            ]
             if not eligible:
                 break
             key = eligible[0]
@@ -2060,9 +2153,15 @@ async def call_mistral_ocr(
                 db.mark_key_success(key["id"])
                 if not text:
                     last_err = f"{model}: empty response"
-                    log.info("Mistral OCR model=%s returned empty text key_label=%s", model, key["label"])
+                    log.info(
+                        "Mistral OCR model=%s returned empty text key_label=%s", model, key["label"]
+                    )
                     break
-                lines = [{"text": ln.strip(), "confidence": 1.0} for ln in text.splitlines() if ln.strip()]
+                lines = [
+                    {"text": ln.strip(), "confidence": 1.0}
+                    for ln in text.splitlines()
+                    if ln.strip()
+                ]
                 log.info("Mistral OCR model=%s endpoint=/ocr ok key_label=%s", model, key["label"])
                 return {
                     "engine_used": "mistral",
@@ -2104,7 +2203,7 @@ async def call_provider_models(
     image_data: bytes,
     mime: str,
     prompt_text: str,
-    model: Optional[str] = None,
+    model: str | None = None,
 ) -> dict[str, Any]:
     if provider_slug == "nvidia":
         return await call_nvidia_models(image_data, mime, prompt_text, model=model)
@@ -2119,7 +2218,7 @@ async def call_nvidia_current_model(
     image_data: bytes,
     mime: str,
     prompt_text: str,
-    model: Optional[str] = None,
+    model: str | None = None,
 ) -> dict[str, Any]:
     return await call_nvidia_models(image_data, mime, prompt_text, model=model)
 
@@ -2136,7 +2235,7 @@ def _dedupe_models(models: list[str]) -> list[str]:
     return out
 
 
-def model_provider(model: str, settings: Optional[dict[str, Any]] = None) -> Optional[str]:
+def model_provider(model: str, settings: dict[str, Any] | None = None) -> str | None:
     """Resolve a model id to its enabled provider slug using the live catalog."""
     if not model:
         return None
@@ -2155,7 +2254,10 @@ def model_provider(model: str, settings: Optional[dict[str, Any]] = None) -> Opt
             return p["slug"]
     for p in providers:
         if p["slug"] == "openrouter" and (
-            model.endswith(":free") or model.endswith(":batch") or model.endswith(":tee") or model == "openrouter/free"
+            model.endswith(":free")
+            or model.endswith(":batch")
+            or model.endswith(":tee")
+            or model == "openrouter/free"
         ):
             return p["slug"]
     for p in providers:
@@ -2185,7 +2287,7 @@ def configured_model_chain(settings: dict[str, Any], mode: str = "standard") -> 
     return chain
 
 
-def build_effective_prompt(settings: dict[str, Any], custom_prompt: Optional[str]) -> str:
+def build_effective_prompt(settings: dict[str, Any], custom_prompt: str | None) -> str:
     """A request custom prompt replaces the global system prompt.
 
     The global system prompt applies only when no custom prompt is supplied.
@@ -2196,7 +2298,7 @@ def build_effective_prompt(settings: dict[str, Any], custom_prompt: Optional[str
     return f"{system_prompt}\n\n{DEFAULT_PROMPT}" if system_prompt else DEFAULT_PROMPT
 
 
-def choose_local_lang(engine: str, language: str, custom_prompt: Optional[str]) -> str:
+def choose_local_lang(engine: str, language: str, custom_prompt: str | None) -> str:
     if engine in ("local_en", "rapidocr_en"):
         return "en"
     if engine in ("local", "local_hi", "rapidocr_hi"):
@@ -2212,7 +2314,7 @@ def choose_local_lang(engine: str, language: str, custom_prompt: Optional[str]) 
 
 def analyze_image_route(
     img: Image.Image,
-    custom_prompt: Optional[str],
+    custom_prompt: str | None,
     settings: dict[str, Any],
     language: str = "auto",
 ) -> dict[str, Any]:
@@ -2229,14 +2331,19 @@ def analyze_image_route(
     contrast = float(arr.std())
     edge_arr = np.asarray(gray.filter(ImageFilter.FIND_EDGES), dtype=np.float32)
     edge_density = float((edge_arr > 40).mean())
-    prompt_intent = bool(re.search(
-        r"\b(receipt|invoice|table|handwrit|translate|summari[sz]e|extract fields|json|form|passport|aadhaar|pan card)\b",
-        custom_prompt or "", re.IGNORECASE,
-    ))
+    prompt_intent = bool(
+        re.search(
+            r"\b(receipt|invoice|table|handwrit|translate|summari[sz]e|extract fields|json|form|passport|aadhaar|pan card)\b",
+            custom_prompt or "",
+            re.IGNORECASE,
+        )
+    )
     devanagari_prompt = any("\u0900" <= ch <= "\u097f" for ch in (custom_prompt or ""))
     small_crop = pixels <= int(settings.get("small_crop_max_pixels") or 250000)
     smart = bool(settings.get("smart_routing", True))
-    light_route = bool(smart and small_crop and custom_prompt is None and edge_density < 0.12 and not prompt_intent)
+    light_route = bool(
+        smart and small_crop and custom_prompt is None and edge_density < 0.12 and not prompt_intent
+    )
     reasons = []
     reasons.append("smart=off" if not smart else "smart=on")
     reasons.append("small_crop" if small_crop else "standard_size")
@@ -2271,7 +2378,9 @@ def _is_gemini_family_model(model: str) -> bool:
     return bool(model) and (model.startswith("gemini-") or model.startswith("gemma-"))
 
 
-async def _fetch_gemini_catalog(client: Any, base: str, api_key: str) -> tuple[list[str], Optional[str]]:
+async def _fetch_gemini_catalog(
+    client: Any, base: str, api_key: str
+) -> tuple[list[str], str | None]:
     """Fetch all Gemini/Gemma generateContent models, following nextPageToken."""
     found: list[str] = []
     page_token = ""
@@ -2295,7 +2404,7 @@ async def _fetch_gemini_catalog(client: Any, base: str, api_key: str) -> tuple[l
                 continue
             name = str(item.get("name") or "")
             if name.startswith("models/"):
-                name = name[len("models/"):]
+                name = name[len("models/") :]
             methods = item.get("supportedGenerationMethods")
             if methods and "generateContent" not in methods:
                 continue
@@ -2314,9 +2423,9 @@ async def _fetch_gemini_catalog(client: Any, base: str, api_key: str) -> tuple[l
 async def _fetch_openai_catalog(
     client: Any,
     base: str,
-    api_key: Optional[str] = None,
-    provider_slug: Optional[str] = None,
-) -> tuple[list[str], Optional[str]]:
+    api_key: str | None = None,
+    provider_slug: str | None = None,
+) -> tuple[list[str], str | None]:
     """Fetch an OpenAI-compatible /models catalog. api_key=None performs a public request."""
     headers = {"Accept": "application/json"}
     if api_key:
@@ -2344,7 +2453,7 @@ async def _fetch_openai_catalog(
         else:
             name = str(item or "")
         if name.startswith("models/"):
-            name = name[len("models/"):]
+            name = name[len("models/") :]
         if not name or not MODEL_ID_RE.fullmatch(name):
             continue
         priority = 0
@@ -2376,7 +2485,8 @@ def _fallback_catalog_for(slug: str, settings: dict[str, Any]) -> list[str]:
             *(settings.get("fallback_models") or []),
         ]
         candidates = [
-            str(m).strip() for m in configured
+            str(m).strip()
+            for m in configured
             if isinstance(m, str) and _is_gemini_family_model(m.strip())
         ]
         candidates.extend(DEFAULT_GEMINI_MODELS)
@@ -2391,7 +2501,9 @@ def _fallback_catalog_for(slug: str, settings: dict[str, Any]) -> list[str]:
     if slug == "openrouter":
         secondary = str(settings.get("secondary_model") or "").strip()
         candidates = []
-        if secondary and (secondary.endswith(":free") or secondary in DEFAULT_OPENROUTER_FREE_MODELS):
+        if secondary and (
+            secondary.endswith(":free") or secondary in DEFAULT_OPENROUTER_FREE_MODELS
+        ):
             candidates.append(secondary)
         candidates.extend(DEFAULT_OPENROUTER_FREE_MODELS)
         return _dedupe_models(candidates)
@@ -2469,7 +2581,7 @@ async def discover_models(force: bool = False) -> dict[str, Any]:
                     base = base[: -len("/models")]
 
             found: list[str] = []
-            err_msg: Optional[str] = None
+            err_msg: str | None = None
             used_public = False
             attempted = False
 
@@ -2485,7 +2597,9 @@ async def discover_models(force: bool = False) -> dict[str, Any]:
             else:
                 for key in pkeys[:2]:
                     attempted = True
-                    batch, err = await _fetch_openai_catalog(client, base, key["api_key"], provider_slug=slug)
+                    batch, err = await _fetch_openai_catalog(
+                        client, base, key["api_key"], provider_slug=slug
+                    )
                     if batch:
                         found.extend(batch)
                         err_msg = err
@@ -2494,7 +2608,9 @@ async def discover_models(force: bool = False) -> dict[str, Any]:
                 if not found and slug in ("nvidia", "openrouter"):
                     # NVIDIA and OpenRouter expose public model catalogs. When
                     # no key is saved (or stored keys fail), still show options.
-                    batch, pub_err = await _fetch_openai_catalog(client, base, None, provider_slug=slug)
+                    batch, pub_err = await _fetch_openai_catalog(
+                        client, base, None, provider_slug=slug
+                    )
                     if batch:
                         found.extend(batch)
                         err_msg = pub_err
@@ -2560,6 +2676,7 @@ async def discover_models(force: bool = False) -> dict[str, Any]:
         _models_cache["data"] = dict(data)
     return data
 
+
 # ---------------------------------------------------------------------------
 # Admin session / login lockout state
 # ---------------------------------------------------------------------------
@@ -2583,7 +2700,7 @@ def make_session_token() -> str:
     return f"{_b64url(payload)}.{_b64url(sig)}"
 
 
-def verify_session_token(token: Optional[str]) -> bool:
+def verify_session_token(token: str | None) -> bool:
     if not token or "." not in token:
         return False
     try:
@@ -2657,7 +2774,9 @@ async def lifespan(app: FastAPI):
     monitor = asyncio.create_task(local_manager.monitor_loop())
     log.info(
         "Startup complete version=3 rss_mb=%.1f local_idle_unload_sec=%d onnx_threads=1 sandboxed=%s",
-        current_rss_mb(), local_manager.idle_unload_sec, os.environ.get("OCR_SANDBOXED") == "1",
+        current_rss_mb(),
+        local_manager.idle_unload_sec,
+        os.environ.get("OCR_SANDBOXED") == "1",
     )
     try:
         yield
@@ -2675,7 +2794,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="OCR Router v3", version="3.0.0", lifespan=lifespan)
 
 
-def _apply_security_headers(resp: Response, request: Optional[Request] = None, path: str = "") -> None:
+def _apply_security_headers(resp: Response, request: Request | None = None, path: str = "") -> None:
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["X-Robots-Tag"] = "noindex, nofollow"
@@ -2700,7 +2819,9 @@ async def cors_and_security_middleware(request: Request, call_next):
         # yet, so enforce it there too; authenticated routes return 401 before 403.
         if path == "/admin/api/login" or request.cookies.get(COOKIE_NAME):
             if not _admin_csrf_ok(request):
-                resp = JSONResponse(status_code=403, content={"detail": "Missing anti-CSRF request header"})
+                resp = JSONResponse(
+                    status_code=403, content={"detail": "Missing anti-CSRF request header"}
+                )
                 _apply_security_headers(resp, request, path)
                 return resp
     if cors_path and method == "OPTIONS":
@@ -2845,7 +2966,10 @@ async def _parse_request(request: Request) -> dict[str, Any]:
             content_length = 0
         if "multipart/form-data" in ctype and content_length > MAX_UPLOAD_BYTES + 64 * 1024:
             raise HTTPException(status_code=413, detail="Upload exceeds 10 MB limit")
-        if "application/json" in ctype and content_length > int(MAX_UPLOAD_BYTES * 4 / 3) + 1_000_000:
+        if (
+            "application/json" in ctype
+            and content_length > int(MAX_UPLOAD_BYTES * 4 / 3) + 1_000_000
+        ):
             raise HTTPException(status_code=413, detail="Upload exceeds 10 MB limit")
 
     if "multipart/form-data" in ctype:
@@ -2873,9 +2997,15 @@ async def _parse_request(request: Request) -> dict[str, Any]:
         model = str(model_val).strip() if model_val is not None and str(model_val).strip() else None
         language = str(form.get("language") or "auto").strip().lower() or "auto"
         return {
-            "image_data": image_data, "engine": engine, "privacy": privacy,
-            "xerox": xerox, "prompt": prompt, "post_rules": rules, "mime": mime,
-            "model": model, "language": language,
+            "image_data": image_data,
+            "engine": engine,
+            "privacy": privacy,
+            "xerox": xerox,
+            "prompt": prompt,
+            "post_rules": rules,
+            "mime": mime,
+            "model": model,
+            "language": language,
         }
 
     if "application/json" in ctype:
@@ -2909,12 +3039,21 @@ async def _parse_request(request: Request) -> dict[str, Any]:
         model = str(model_val).strip() if model_val is not None and str(model_val).strip() else None
         language = str(payload.get("language") or "auto").strip().lower() or "auto"
         return {
-            "image_data": image_data, "engine": engine, "privacy": privacy,
-            "xerox": xerox, "prompt": prompt, "post_rules": rules, "mime": mime,
-            "model": model, "language": language,
+            "image_data": image_data,
+            "engine": engine,
+            "privacy": privacy,
+            "xerox": xerox,
+            "prompt": prompt,
+            "post_rules": rules,
+            "mime": mime,
+            "model": model,
+            "language": language,
         }
 
-    raise HTTPException(status_code=400, detail="Unsupported Content-Type; use multipart/form-data or application/json")
+    raise HTTPException(
+        status_code=400,
+        detail="Unsupported Content-Type; use multipart/form-data or application/json",
+    )
 
 
 def _cache_key(
@@ -2922,11 +3061,11 @@ def _cache_key(
     engine: str,
     privacy: str,
     xerox: bool,
-    prompt: Optional[str],
+    prompt: str | None,
     rules: dict[str, Any],
     settings: dict[str, Any],
     local_only: bool,
-    model: Optional[str] = None,
+    model: str | None = None,
     language: str = "auto",
 ) -> str:
     meta = {
@@ -2949,7 +3088,9 @@ def _cache_key(
     h = hashlib.sha256()
     h.update(image_data)
     h.update(b"\x00")
-    h.update(json.dumps(meta, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    h.update(
+        json.dumps(meta, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    )
     return h.hexdigest()
 
 
@@ -2971,7 +3112,7 @@ def _response_dict(cached_value: dict[str, Any], cached: bool, latency_ms: int) 
 @app.post("/ocr")
 async def ocr_route(request: Request):
     t0 = time.perf_counter()
-    auth_label = _check_auth(request)
+    _check_auth(request)
     settings = db.get_settings()
     if settings["pause_public_ocr"]:
         raise HTTPException(status_code=503, detail="Public OCR is temporarily paused")
@@ -2981,10 +3122,10 @@ async def ocr_route(request: Request):
     engine: str = parsed["engine"]
     privacy: str = parsed["privacy"]
     xerox: bool = parsed["xerox"]
-    prompt: Optional[str] = parsed["prompt"]
+    prompt: str | None = parsed["prompt"]
     rules: dict[str, Any] = parsed["post_rules"]
-    mime_hint: Optional[str] = parsed["mime"]
-    requested_model: Optional[str] = parsed.get("model")
+    mime_hint: str | None = parsed["mime"]
+    requested_model: str | None = parsed.get("model")
     language: str = str(parsed.get("language") or "auto")
 
     if not image_data:
@@ -2999,8 +3140,19 @@ async def ocr_route(request: Request):
         language = "hi"
     if requested_model is not None and not MODEL_ID_RE.fullmatch(requested_model):
         raise HTTPException(status_code=400, detail="Invalid model id")
-    if requested_model is not None and model_provider(requested_model, settings) is None and requested_model not in (
-        "local", "local_hi", "local_en", "rapidocr_hi", "rapidocr_en", "ppocr_v5_devanagari", "ppocr_v5_en",
+    if (
+        requested_model is not None
+        and model_provider(requested_model, settings) is None
+        and requested_model
+        not in (
+            "local",
+            "local_hi",
+            "local_en",
+            "rapidocr_hi",
+            "rapidocr_en",
+            "ppocr_v5_devanagari",
+            "ppocr_v5_en",
+        )
     ):
         raise HTTPException(status_code=400, detail=f"Unknown model: {requested_model}")
 
@@ -3013,7 +3165,8 @@ async def ocr_route(request: Request):
     if engine not in covered_engines:
         raise HTTPException(status_code=400, detail=f"Unknown engine: {engine}")
     local_aliases = {
-        "rapidocr_hi": "local", "local_hi": "local",
+        "rapidocr_hi": "local",
+        "local_hi": "local",
         "rapidocr_en": "local_en",
     }
     if engine in local_aliases:
@@ -3025,24 +3178,38 @@ async def ocr_route(request: Request):
 
     resolved_provider = model_provider(requested_model, settings) if requested_model else None
     local_only = (
-        bool(settings["force_local_only"]) or engine in ("local", "local_en")
+        bool(settings["force_local_only"])
+        or engine in ("local", "local_en")
         or privacy == "local_only"
         or (requested_model is not None and resolved_provider is None)
     )
     ckey = _cache_key(
-        image_data, engine, privacy, xerox, prompt, rules, settings, local_only,
-        model=requested_model, language=language,
+        image_data,
+        engine,
+        privacy,
+        xerox,
+        prompt,
+        rules,
+        settings,
+        local_only,
+        model=requested_model,
+        language=language,
     )
 
     # 0. 5-min RAM cache check (no decode, no upstream call on hit)
     cached_result = cache.get(ckey)
     if cached_result is not None:
         latency_ms = int(round((time.perf_counter() - t0) * 1000))
-        cache_text = cached_result["text"]
-        db.record_stat(cached_result["provider"], cached_result["model_used"], latency_ms, cached=True)
+        cached_result["text"]
+        db.record_stat(
+            cached_result["provider"], cached_result["model_used"], latency_ms, cached=True
+        )
         log.info(
             "OCR cache hit engine=%s model=%s latency_ms=%d cache_count=%d",
-            cached_result["engine_used"], cached_result["model_used"], latency_ms, cache.count(),
+            cached_result["engine_used"],
+            cached_result["model_used"],
+            latency_ms,
+            cache.count(),
         )
         return JSONResponse(content=_response_dict(cached_result, True, latency_ms))
 
@@ -3056,7 +3223,7 @@ async def ocr_route(request: Request):
     prompt_text = build_effective_prompt(settings, custom_prompt)
     mime = _detect_mime(image_data, mime_hint)
 
-    result: Optional[dict[str, Any]] = None
+    result: dict[str, Any] | None = None
     routing_info: dict[str, Any] = {"mode": "unknown", "reason": ""}
     if local_only:
         # 1. Kill switches / explicit local / privacy local_only -> local only.
@@ -3078,7 +3245,9 @@ async def ocr_route(request: Request):
             if provider == "gemini":
                 result = await call_gemini_models(image_data, mime, prompt_text, [requested_model])
             elif provider:
-                result = await call_provider_models(provider, image_data, mime, prompt_text, model=requested_model)
+                result = await call_provider_models(
+                    provider, image_data, mime, prompt_text, model=requested_model
+                )
             else:
                 raise HTTPException(status_code=400, detail=f"Unknown model: {requested_model}")
         except CloudError as exc:
@@ -3106,7 +3275,11 @@ async def ocr_route(request: Request):
         if result is None and secondary_model and secondary_model not in models:
             try:
                 result = await call_routed_model(
-                    secondary_model, image_data, mime, prompt_text, settings,
+                    secondary_model,
+                    image_data,
+                    mime,
+                    prompt_text,
+                    settings,
                 )
             except CloudError as exc:
                 last_detail = exc.detail
@@ -3122,13 +3295,18 @@ async def ocr_route(request: Request):
     elif engine in ("gemini", "gemma"):
         if engine == "gemini":
             models = [
-                m for m in configured_model_chain(settings, "standard")
+                m
+                for m in configured_model_chain(settings, "standard")
                 if model_provider(m, settings) == "gemini"
             ] or [DEFAULT_PRIMARY_MODEL, *DEFAULT_FALLBACK_MODELS]
         else:
             light = settings.get("light_model") or DEFAULT_LIGHT_MODEL
             models = [light if light.startswith("gemma-") else "gemma-4-31b-it"]
-        routing_info = {"mode": "explicit_provider", "reason": f"engine={engine}", "model_order": models}
+        routing_info = {
+            "mode": "explicit_provider",
+            "reason": f"engine={engine}",
+            "model_order": models,
+        }
         try:
             result = await call_gemini_models(image_data, mime, prompt_text, models)
         except CloudError as exc:
@@ -3136,7 +3314,8 @@ async def ocr_route(request: Request):
     elif engine in enabled_provider_slugs:
         model = settings.get("secondary_model") or settings.get("nvidia_model")
         routing_info = {
-            "mode": "explicit_provider", "reason": f"engine={engine}",
+            "mode": "explicit_provider",
+            "reason": f"engine={engine}",
             "secondary_model": model,
         }
         if engine == "nvidia":
@@ -3157,7 +3336,8 @@ async def ocr_route(request: Request):
         "engine_used": result["engine_used"],
         "model_used": result["model_used"],
         "key_label": result.get("key_label") or "local",
-        "provider": result.get("provider") or ("local" if result["engine_used"] == "local" else "gemini"),
+        "provider": result.get("provider")
+        or ("local" if result["engine_used"] == "local" else "gemini"),
         "text": result["text"],
         "routing": routing_info,
     }
@@ -3165,8 +3345,13 @@ async def ocr_route(request: Request):
     db.record_stat(stored["provider"], stored["model_used"], latency_ms, cached=False)
     log.info(
         "OCR ok engine_used=%s model=%s key_label=%s latency_ms=%d chars=%d rss_mb=%.1f cache_count=%d",
-        stored["engine_used"], stored["model_used"], stored["key_label"], latency_ms,
-        len(stored["text"]), current_rss_mb(), cache.count(),
+        stored["engine_used"],
+        stored["model_used"],
+        stored["key_label"],
+        latency_ms,
+        len(stored["text"]),
+        current_rss_mb(),
+        cache.count(),
     )
     return JSONResponse(content=_response_dict(stored, False, latency_ms))
 
@@ -3185,7 +3370,9 @@ def _masked_key_view(row: dict[str, Any]) -> dict[str, Any]:
         "enabled": bool(row.get("enabled")),
         "status": row["status"],
         "cooldown_until": cooldown_until,
-        "cooldown_remaining_s": max(0, int(round(cooldown_until - now))) if row["status"] == "cooldown" else 0,
+        "cooldown_remaining_s": max(0, int(round(cooldown_until - now)))
+        if row["status"] == "cooldown"
+        else 0,
         "success_count": int(row.get("success_count") or 0),
         "error_count": int(row.get("error_count") or 0),
         "last_error": row.get("last_error"),
@@ -3255,7 +3442,7 @@ async def admin_login(request: Request):
             headers={"Retry-After": str(max(1, int(locked)))},
         )
     ctype = (request.headers.get("content-type") or "").lower()
-    password: Optional[str] = None
+    password: str | None = None
     if "application/json" in ctype:
         try:
             data = await request.json()
@@ -3273,7 +3460,9 @@ async def admin_login(request: Request):
 
     supplied_bytes = (password or "").encode("utf-8")
     if CFG.admin_password_hmac:
-        supplied_hmac = hmac.new(CFG.session_secret.encode("utf-8"), supplied_bytes, hashlib.sha256).hexdigest()
+        supplied_hmac = hmac.new(
+            CFG.session_secret.encode("utf-8"), supplied_bytes, hashlib.sha256
+        ).hexdigest()
         password_ok = password is not None and hmac.compare_digest(
             supplied_hmac.encode("ascii"), CFG.admin_password_hmac.encode("ascii")
         )
@@ -3330,7 +3519,11 @@ async def admin_models(request: Request) -> dict[str, Any]:
         "ok": True,
         **data,
         "local_models": [
-            {"id": "local", "label": "Local PP-OCRv5 Devanagari (Hindi + English)", "model": LOCAL_MODEL_NAME},
+            {
+                "id": "local",
+                "label": "Local PP-OCRv5 Devanagari (Hindi + English)",
+                "model": LOCAL_MODEL_NAME,
+            },
             {"id": "local_en", "label": "Local PP-OCRv5 English", "model": LOCAL_MODEL_EN},
         ],
     }
@@ -3574,24 +3767,20 @@ async def admin_test_key(key_id: int, request: Request) -> dict[str, Any]:
 
     if ok:
         db.mark_key_success(key_id)
-        key_status = "healthy"
         msg = "Key test succeeded"
     elif code in (401, 403):
         db.mark_key_invalid(key_id, f"key test HTTP {code}: {message}")
-        key_status = "invalid"
         msg = f"Key rejected (HTTP {code})"
     elif code == 429:
         if _is_daily_quota(message):
             db.mark_key_exhausted(key_id, f"key test HTTP 429: {message}")
-            key_status = "exhausted"
             msg = "Key daily quota exhausted"
         else:
             db.mark_key_cooldown(key_id, 60.0, f"key test HTTP 429: {message}")
-            key_status = "cooldown"
             msg = "Key rate limited (cooldown 60s)"
     else:
         db.mark_key_error(key_id, f"key test failed: {message}")
-        key_status = row["status"]
+        row["status"]
         msg = f"Key test failed ({type(message).__name__ if not isinstance(message, str) else ('HTTP ' + str(code) if code else 'network error')})"
     fresh = db.get_key(key_id) or row
     return {
@@ -3633,7 +3822,9 @@ async def admin_update_settings(request: Request) -> dict[str, Any]:
     if "secondary_model" in data or "nvidia_model" in data:
         raw_val = data.get("secondary_model", data.get("nvidia_model"))
         if not isinstance(raw_val, str) or not raw_val.strip() or len(raw_val.strip()) > 200:
-            raise HTTPException(status_code=400, detail="secondary_model must be a non-empty string")
+            raise HTTPException(
+                status_code=400, detail="secondary_model must be a non-empty string"
+            )
         model = raw_val.strip()
         if not MODEL_ID_RE.fullmatch(model):
             raise HTTPException(status_code=400, detail="secondary_model is not a valid model id")
@@ -3643,7 +3834,9 @@ async def admin_update_settings(request: Request) -> dict[str, Any]:
         if not isinstance(val, str):
             raise HTTPException(status_code=400, detail="system_prompt must be a string")
         if len(val) > 8000:
-            raise HTTPException(status_code=400, detail="system_prompt is too long (max 8000 chars)")
+            raise HTTPException(
+                status_code=400, detail="system_prompt is too long (max 8000 chars)"
+            )
         updates["system_prompt"] = val
     current = db.get_settings()
     ctx = dict(current)
@@ -3657,7 +3850,9 @@ async def admin_update_settings(request: Request) -> dict[str, Any]:
                 raise HTTPException(status_code=400, detail=f"{field} must be a string")
             model = val.strip()
             if not MODEL_ID_RE.fullmatch(model) or model_provider(model, ctx) is None:
-                raise HTTPException(status_code=400, detail=f"{field} is not a valid routable model id")
+                raise HTTPException(
+                    status_code=400, detail=f"{field} is not a valid routable model id"
+                )
             updates[field] = model
     if "fallback_models" in data:
         val = data["fallback_models"]
@@ -3718,7 +3913,9 @@ async def admin_add_user_key(request: Request) -> dict[str, Any]:
         "key": row,
         "generated": generated,
         "api_key": api_key if generated else None,
-        "notice": "Copy this key now; it is shown only once." if generated else "Key created; raw value is not returned.",
+        "notice": "Copy this key now; it is shown only once."
+        if generated
+        else "Key created; raw value is not returned.",
     }
 
 

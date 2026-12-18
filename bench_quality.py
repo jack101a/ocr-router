@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Extra quality/performance benchmark against the running local server."""
+
 from __future__ import annotations
 
 import io
@@ -130,36 +131,49 @@ def main() -> None:
                 "min": min(vals),
                 "max": max(vals),
             }
-            out["cases"].append({
-                "case": f"{engine} clean synthetic",
-                "engine": last.get("engine_used"),
-                "model": last.get("model_used"),
-                "threads": last.get("threads_used"),
-                "text": last.get("text"),
-                "similarity": similarity(
-                    "\n".join(t for t, _, _ in (hi_lines if engine == "rapidocr_hi" else en_lines)),
-                    last.get("text", ""),
-                ),
-                "token_recall": token_recall(
-                    (["भारत", "1500", "16-12-2026"] if engine == "rapidocr_hi"
-                     else ["TAX", "INVOICE", "AB-1234", "16/12/2026", "1500"]),
-                    last.get("text", ""),
-                ),
-                "lines": last.get("lines"),
-            })
+            out["cases"].append(
+                {
+                    "case": f"{engine} clean synthetic",
+                    "engine": last.get("engine_used"),
+                    "model": last.get("model_used"),
+                    "threads": last.get("threads_used"),
+                    "text": last.get("text"),
+                    "similarity": similarity(
+                        "\n".join(
+                            t for t, _, _ in (hi_lines if engine == "rapidocr_hi" else en_lines)
+                        ),
+                        last.get("text", ""),
+                    ),
+                    "token_recall": token_recall(
+                        (
+                            ["भारत", "1500", "16-12-2026"]
+                            if engine == "rapidocr_hi"
+                            else ["TAX", "INVOICE", "AB-1234", "16/12/2026", "1500"]
+                        ),
+                        last.get("text", ""),
+                    ),
+                    "lines": last.get("lines"),
+                }
+            )
 
         # Mixed image through both local engines.
         for engine in ("rapidocr_hi", "rapidocr_en"):
             r = ocr(client, mixed_png, engine)
-            out["cases"].append({
-                "case": f"{engine} mixed Hindi+English+digits",
-                "engine": r.get("engine_used"),
-                "model": r.get("model_used"),
-                "text": r.get("text"),
-                "similarity": similarity("भारत 12345\nINVOICE NO: AB-1234\nकुल राशि 1500 INR", r.get("text", "")),
-                "token_recall": token_recall(["भारत", "12345", "INVOICE", "AB-1234", "1500"], r.get("text", "")),
-                "lines": r.get("lines"),
-            })
+            out["cases"].append(
+                {
+                    "case": f"{engine} mixed Hindi+English+digits",
+                    "engine": r.get("engine_used"),
+                    "model": r.get("model_used"),
+                    "text": r.get("text"),
+                    "similarity": similarity(
+                        "भारत 12345\nINVOICE NO: AB-1234\nकुल राशि 1500 INR", r.get("text", "")
+                    ),
+                    "token_recall": token_recall(
+                        ["भारत", "12345", "INVOICE", "AB-1234", "1500"], r.get("text", "")
+                    ),
+                    "lines": r.get("lines"),
+                }
+            )
 
         # xerox_clean and degraded image.
         for xerox, png, label in (
@@ -168,14 +182,16 @@ def main() -> None:
             (True, degraded_png, "rapidocr_en degraded + xerox_clean=true"),
         ):
             r = ocr(client, png, "rapidocr_en", xerox)
-            out["cases"].append({
-                "case": label,
-                "engine": r.get("engine_used"),
-                "text": r.get("text"),
-                "token_recall": token_recall(["INVOICE", "AB-1234", "1500"], r.get("text", "")),
-                "latency_ms": r.get("latency_ms"),
-                "lines": r.get("lines"),
-            })
+            out["cases"].append(
+                {
+                    "case": label,
+                    "engine": r.get("engine_used"),
+                    "text": r.get("text"),
+                    "token_recall": token_recall(["INVOICE", "AB-1234", "1500"], r.get("text", "")),
+                    "latency_ms": r.get("latency_ms"),
+                    "lines": r.get("lines"),
+                }
+            )
 
         out["health_after"] = client.get(f"{URL}/health").json()
 

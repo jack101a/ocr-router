@@ -6,4 +6,16 @@ target-version = "py312"
 [lint]
 select = ["E", "F", "W", "I", "UP", "B"]
 # The formatter owns line width; long strings/comments are left untouched.
-ignore = ["E501"]
+ignore = [
+    "E501",
+    # Deferred on purpose: adding `raise ... from` would change traceback
+    # chaining in the HTTP error handlers. Revisit in a dedicated
+    # error-handling refactor pass so the change is reviewable on its own.
+    "B904",
+]
+
+[lint.per-file-ignores]
+# ocr_router_server.py must set the thread-limit env vars BEFORE importing
+# numpy/onnxruntime/rapidocr, so its import block is intentionally not at
+# the top of the file.
+"ocr_router_server.py" = ["E402"]

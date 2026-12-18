@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Hindi accuracy variants: size, width, xerox_clean, per-line crops."""
+
 import io
 import json
 from pathlib import Path
@@ -40,9 +41,13 @@ def run(client: httpx.Client, label: str, data: bytes, xerox: bool) -> dict:
         data={"engine": "rapidocr_hi", "xerox_clean": str(xerox).lower()},
     )
     body = r.json()
-    return {"case": label, "xerox": xerox, "text": body.get("text"),
-            "latency_ms": body.get("latency_ms"),
-            "lines": [l["text"] for l in body.get("lines", [])]}
+    return {
+        "case": label,
+        "xerox": xerox,
+        "text": body.get("text"),
+        "latency_ms": body.get("latency_ms"),
+        "lines": [ln["text"] for ln in body.get("lines", [])],
+    }
 
 
 with httpx.Client(timeout=120) as c:

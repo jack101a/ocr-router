@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compare PP-OCRv5 Devanagari rec against the deployed v4 rec, same det/cls."""
+
 import io
 import json
 import time
@@ -23,7 +24,9 @@ def png(lines: list[str], px: int, width: int, font: str | None = None) -> bytes
     d = ImageDraw.Draw(img)
     y = 20
     for line in lines:
-        f = ImageFont.truetype(font or (DEVA if any('\u0900' <= ch <= '\u097f' for ch in line) else LATIN), px)
+        f = ImageFont.truetype(
+            font or (DEVA if any("\u0900" <= ch <= "\u097f" for ch in line) else LATIN), px
+        )
         d.text((30, y), line, fill="black", font=f)
         y += px + 26
     b = io.BytesIO()

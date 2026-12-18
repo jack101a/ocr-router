@@ -13,6 +13,7 @@ only the files it strictly needs:
 The launcher itself reads .env on the host and passes required values into the
 server process environment; .env is never mounted inside the sandbox.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -21,6 +22,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 BASE_DIR = Path(__file__).resolve().parent
 ENV_FILE = BASE_DIR / ".env"
@@ -37,7 +39,7 @@ RUNTIME_OVERRIDE_KEYS = (
 )
 
 
-def _die(message: str) -> "NoReturn":
+def _die(message: str) -> NoReturn:
     print(f"sandbox_runner: {message}", file=sys.stderr, flush=True)
     raise SystemExit(1)
 
@@ -115,11 +117,16 @@ def _common_root_args() -> list[str]:
     args.extend(["--symlink", "usr/lib", "/lib"])
     args.extend(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
     # ONNX Runtime reads CPU topology from sysfs; expose only that subtree.
-    args.extend([
-        "--dir", "/sys",
-        "--dir", "/sys/devices",
-        "--dir", "/sys/devices/system",
-    ])
+    args.extend(
+        [
+            "--dir",
+            "/sys",
+            "--dir",
+            "/sys/devices",
+            "--dir",
+            "/sys/devices/system",
+        ]
+    )
     if Path("/sys/devices/system/cpu").exists():
         args.extend(["--ro-bind", "/sys/devices/system/cpu", "/sys/devices/system/cpu"])
     return args
@@ -148,7 +155,12 @@ def run_server() -> None:
     env["OCR_SANDBOXED"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTHONUNBUFFERED"] = "1"
-    for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    for var in (
+        "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+    ):
         env[var] = "1"
 
     raw_ocr_key = env.get("OCR_API_KEY", "").strip()
@@ -206,11 +218,15 @@ def run_server() -> None:
     args.extend(["--bind", str(router_db), str(router_db)])
     args.extend(["--bind", str(journal), str(journal)])
     args.extend(["--bind", str(BASE_DIR / ".spool"), str(BASE_DIR / ".spool")])
-    args.extend([
-        "--chdir", str(BASE_DIR),
-        str(BASE_DIR / "venv" / "bin" / "python"),
-        "-u", str(BASE_DIR / "ocr_router_server.py"),
-    ])
+    args.extend(
+        [
+            "--chdir",
+            str(BASE_DIR),
+            str(BASE_DIR / "venv" / "bin" / "python"),
+            "-u",
+            str(BASE_DIR / "ocr_router_server.py"),
+        ]
+    )
     os.execvpe(BWRAP, args, env)
 
 
@@ -229,14 +245,34 @@ def run_tunnel() -> None:
     for src, dst in _read_only_sources():
         # The tunnel doesn't need Python libs; keep CA/DNS config and /usr/lib
         # only if the binary requires it (cloudflared is normally static).
-        if src in ("/etc/ssl", "/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/usr/share/ca-certificates"):
+        if src in (
+            "/etc/ssl",
+            "/etc/resolv.conf",
+            "/etc/hosts",
+            "/etc/nsswitch.conf",
+            "/usr/share/ca-certificates",
+        ):
             args.extend(["--ro-bind", src, dst])
-    args.extend([
-        "--ro-bind", str(binary), "/cloudflared",
-        "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
-        "--chdir", "/tmp",
-        "/cloudflared", "tunnel", "--url", "http://127.0.0.1:8787", "--no-autoupdate",
-    ])
+    args.extend(
+        [
+            "--ro-bind",
+            str(binary),
+            "/cloudflared",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--tmpfs",
+            "/tmp",
+            "--chdir",
+            "/tmp",
+            "/cloudflared",
+            "tunnel",
+            "--url",
+            "http://127.0.0.1:8787",
+            "--no-autoupdate",
+        ]
+    )
     os.execvpe(BWRAP, args, env)
 
 

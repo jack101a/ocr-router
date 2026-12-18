@@ -11,6 +11,7 @@ during tests via GEMINI_API_BASE / NVIDIA_API_BASE env overrides. At the end
 the test server is stopped, the temporary test DB is removed, and a clean
 production server (official API bases, 900s idle unload) is started.
 """
+
 from __future__ import annotations
 
 import base64
@@ -155,9 +156,19 @@ def mock_behavior(provider: str, key: str, model: str) -> str:
 
 def _mock_error_body(behavior: str) -> tuple[int, dict]:
     if behavior == "429":
-        return 429, {"error": {"message": "Resource exhausted: too many requests, retry later", "status": "RESOURCE_EXHAUSTED"}}
+        return 429, {
+            "error": {
+                "message": "Resource exhausted: too many requests, retry later",
+                "status": "RESOURCE_EXHAUSTED",
+            }
+        }
     if behavior == "daily429":
-        return 429, {"error": {"message": "Quota exceeded for quota metric 'Generate Content API requests per day' (daily limit)", "status": "RESOURCE_EXHAUSTED"}}
+        return 429, {
+            "error": {
+                "message": "Quota exceeded for quota metric 'Generate Content API requests per day' (daily limit)",
+                "status": "RESOURCE_EXHAUSTED",
+            }
+        }
     if behavior == "401":
         return 401, {"error": {"message": "API key not valid"}}
     if behavior == "403":
@@ -208,33 +219,68 @@ class MockHandler(BaseHTTPRequestHandler):
                 return
             with MOCK_LOCK:
                 MOCK["gemini_model_list_calls"] += 1
-            self._send_json(200, {"models": [
-                {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
-                {"name": "models/gemini-3.1-flash-lite", "supportedGenerationMethods": ["generateContent"]},
-                {"name": "models/gemma-4-31b-it", "supportedGenerationMethods": ["generateContent"]},
-                {"name": "models/gemini-3.6-test-preview", "supportedGenerationMethods": ["generateContent"]},
-                {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
-            ]})
+            self._send_json(
+                200,
+                {
+                    "models": [
+                        {
+                            "name": "models/gemini-3.5-flash-lite",
+                            "supportedGenerationMethods": ["generateContent"],
+                        },
+                        {
+                            "name": "models/gemini-3.1-flash-lite",
+                            "supportedGenerationMethods": ["generateContent"],
+                        },
+                        {
+                            "name": "models/gemma-4-31b-it",
+                            "supportedGenerationMethods": ["generateContent"],
+                        },
+                        {
+                            "name": "models/gemini-3.6-test-preview",
+                            "supportedGenerationMethods": ["generateContent"],
+                        },
+                        {
+                            "name": "models/text-embedding-004",
+                            "supportedGenerationMethods": ["embedContent"],
+                        },
+                    ]
+                },
+            )
             return
         if path == "/openrouter/v1/models":
             with MOCK_LOCK:
                 MOCK["openrouter_model_list_calls"] += 1
-            self._send_json(200, {"data": [
-                {"id": "google/gemma-4-31b-it",
-                 "architecture": {"input_modalities": ["text", "image"]},
-                 "pricing": {"prompt": "0.0001", "completion": "0.0002"}},
-                {"id": "openai/gpt-4o-mini",
-                 "architecture": {"input_modalities": ["text"]},
-                 "pricing": {"prompt": "0.0001", "completion": "0.0002"}},
-                {"id": "nvidia/nemotron-3.5-super-vl:free",
-                 "architecture": {"input_modalities": ["text", "image"]},
-                 "pricing": {"prompt": "0", "completion": "0"}},
-                {"id": "google/gemma-4-31b-it:free",
-                 "architecture": {"input_modalities": ["text", "image"]},
-                 "pricing": {"prompt": "0", "completion": "0"}},
-                {"id": "deepseek/text-only",
-                 "architecture": {"input_modalities": ["text"]}},
-            ]})
+            self._send_json(
+                200,
+                {
+                    "data": [
+                        {
+                            "id": "google/gemma-4-31b-it",
+                            "architecture": {"input_modalities": ["text", "image"]},
+                            "pricing": {"prompt": "0.0001", "completion": "0.0002"},
+                        },
+                        {
+                            "id": "openai/gpt-4o-mini",
+                            "architecture": {"input_modalities": ["text"]},
+                            "pricing": {"prompt": "0.0001", "completion": "0.0002"},
+                        },
+                        {
+                            "id": "nvidia/nemotron-3.5-super-vl:free",
+                            "architecture": {"input_modalities": ["text", "image"]},
+                            "pricing": {"prompt": "0", "completion": "0"},
+                        },
+                        {
+                            "id": "google/gemma-4-31b-it:free",
+                            "architecture": {"input_modalities": ["text", "image"]},
+                            "pricing": {"prompt": "0", "completion": "0"},
+                        },
+                        {
+                            "id": "deepseek/text-only",
+                            "architecture": {"input_modalities": ["text"]},
+                        },
+                    ]
+                },
+            )
             return
         if path in ("/groq/v1/models", "/mistral/v1/models"):
             auth = self.headers.get("Authorization", "")
@@ -257,11 +303,16 @@ class MockHandler(BaseHTTPRequestHandler):
                 return
             with MOCK_LOCK:
                 MOCK["nvidia_model_list_calls"] += 1
-            self._send_json(200, {"data": [
-                {"id": "nvidia/nemotron-3.5-super-vl-120b-a12b"},
-                {"id": "nvidia/test-vlm-live-edit"},
-                {"id": "meta/llama-3.2-90b-vision-instruct"},
-            ]})
+            self._send_json(
+                200,
+                {
+                    "data": [
+                        {"id": "nvidia/nemotron-3.5-super-vl-120b-a12b"},
+                        {"id": "nvidia/test-vlm-live-edit"},
+                        {"id": "meta/llama-3.2-90b-vision-instruct"},
+                    ]
+                },
+            )
             return
         self._send_json(404, {"error": {"message": "mock GET route not found"}})
 
@@ -281,20 +332,29 @@ class MockHandler(BaseHTTPRequestHandler):
 
         # ---- Gemini / Gemma (Google AI Studio style REST) ----
         if path.startswith("/v1beta/models/") and path.endswith(":generateContent"):
-            model = path[len("/v1beta/models/"):-len(":generateContent")]
+            model = path[len("/v1beta/models/") : -len(":generateContent")]
             key = (qs.get("key") or [""])[0]
-            parts = ((body.get("contents") or [{}])[0].get("parts") or [])
-            image_part = next((p for p in parts if isinstance(p, dict) and "inline_data" in p), None)
+            parts = (body.get("contents") or [{}])[0].get("parts") or []
+            image_part = next(
+                (p for p in parts if isinstance(p, dict) and "inline_data" in p), None
+            )
             text_part = next((p for p in parts if isinstance(p, dict) and "text" in p), None)
             prompt = str(text_part.get("text", "")) if text_part else ""
             kind = "image" if image_part else "text"
             gen_cfg = body.get("generationConfig") or {}
             thinking = gen_cfg.get("thinkingConfig")
             with MOCK_LOCK:
-                MOCK["gemini_records"].append({
-                    "kind": kind, "model": model, "key": key, "path": path,
-                    "prompt": prompt, "thinking": thinking, "generationConfig": gen_cfg,
-                })
+                MOCK["gemini_records"].append(
+                    {
+                        "kind": kind,
+                        "model": model,
+                        "key": key,
+                        "path": path,
+                        "prompt": prompt,
+                        "thinking": thinking,
+                        "generationConfig": gen_cfg,
+                    }
+                )
                 ocr_text = MOCK["ocr_text"]
                 address_text = MOCK["address_text"]
                 trim_mode = MOCK["trim_mode"]
@@ -331,7 +391,7 @@ class MockHandler(BaseHTTPRequestHandler):
         if path in generic_chat_paths or path == "/mistral/v1/ocr":
             provider = path.strip("/").split("/")[0]
             auth = self.headers.get("Authorization", "")
-            key = auth[len("Bearer "):].strip() if auth.startswith("Bearer ") else auth.strip()
+            key = auth[len("Bearer ") :].strip() if auth.startswith("Bearer ") else auth.strip()
             if path == "/mistral/v1/ocr":
                 model = str(body.get("model") or DEFAULT_MISTRAL_OCR_MODEL)
                 doc = body.get("document") or {}
@@ -339,12 +399,19 @@ class MockHandler(BaseHTTPRequestHandler):
                 kind = "image" if doc_url.startswith("data:image/") else "text"
                 prompt = ""
                 with MOCK_LOCK:
-                    MOCK["openai_records"].append({
-                        "provider": provider, "kind": kind, "model": model, "key": key,
-                        "path": path, "prompt": prompt, "body_model": body.get("model"),
-                        "doc_type": doc.get("type") if isinstance(doc, dict) else None,
-                        "doc_url_prefix": doc_url[:22],
-                    })
+                    MOCK["openai_records"].append(
+                        {
+                            "provider": provider,
+                            "kind": kind,
+                            "model": model,
+                            "key": key,
+                            "path": path,
+                            "prompt": prompt,
+                            "body_model": body.get("model"),
+                            "doc_type": doc.get("type") if isinstance(doc, dict) else None,
+                            "doc_url_prefix": doc_url[:22],
+                        }
+                    )
                     ocr_text = MOCK["ocr_text"]
                 behavior = mock_behavior(provider, key, model)
                 if behavior == "empty":
@@ -370,10 +437,17 @@ class MockHandler(BaseHTTPRequestHandler):
                         prompt = str(part.get("text", ""))
                         break
             with MOCK_LOCK:
-                MOCK["openai_records"].append({
-                    "provider": provider, "kind": kind, "model": model, "key": key,
-                    "path": path, "prompt": prompt, "body_model": body.get("model"),
-                })
+                MOCK["openai_records"].append(
+                    {
+                        "provider": provider,
+                        "kind": kind,
+                        "model": model,
+                        "key": key,
+                        "path": path,
+                        "prompt": prompt,
+                        "body_model": body.get("model"),
+                    }
+                )
                 ocr_text = MOCK["ocr_text"]
                 trim_mode = MOCK["trim_mode"]
             behavior = mock_behavior(provider, key, model)
@@ -399,9 +473,11 @@ class MockHandler(BaseHTTPRequestHandler):
         # 1) CV OCR endpoint: /v1/cv/nvidia/nemotron-ocr-v2
         # 2) Integrate vision chat: /v1/chat/completions
         # 3) Legacy VLM prefix route kept for backward compatibility: /v1/vlm/{model}
-        if path in ("/v1/cv/nvidia/nemotron-ocr-v2", "/v1/chat/completions") or path.startswith("/v1/vlm/"):
+        if path in ("/v1/cv/nvidia/nemotron-ocr-v2", "/v1/chat/completions") or path.startswith(
+            "/v1/vlm/"
+        ):
             auth = self.headers.get("Authorization", "")
-            key = auth[len("Bearer "):].strip() if auth.startswith("Bearer ") else auth.strip()
+            key = auth[len("Bearer ") :].strip() if auth.startswith("Bearer ") else auth.strip()
             is_cv = path == "/v1/cv/nvidia/nemotron-ocr-v2"
             if is_cv:
                 model = DEFAULT_NVIDIA_CV_MODEL
@@ -412,15 +488,17 @@ class MockHandler(BaseHTTPRequestHandler):
                 prompt = ""
                 rec_extra = {
                     "has_cv_input": (
-                        isinstance(inputs, list) and len(inputs) == 1
-                        and isinstance(first, dict) and first.get("type") == "image_url"
+                        isinstance(inputs, list)
+                        and len(inputs) == 1
+                        and isinstance(first, dict)
+                        and first.get("type") == "image_url"
                         and input_url.startswith("data:image/")
                     ),
                     "input_url_prefix": input_url[:22],
                 }
             else:
                 if path.startswith("/v1/vlm/"):
-                    model = path[len("/v1/vlm/"):]
+                    model = path[len("/v1/vlm/") :]
                 else:
                     model = str(body.get("model") or "")
                 msgs = body.get("messages") or []
@@ -437,21 +515,31 @@ class MockHandler(BaseHTTPRequestHandler):
                             break
                 rec_extra = {}
             with MOCK_LOCK:
-                MOCK["nvidia_records"].append({
-                    "kind": kind, "model": model, "key": key, "path": path,
-                    "prompt": prompt, "body_model": body.get("model"), **rec_extra,
-                })
+                MOCK["nvidia_records"].append(
+                    {
+                        "kind": kind,
+                        "model": model,
+                        "key": key,
+                        "path": path,
+                        "prompt": prompt,
+                        "body_model": body.get("model"),
+                        **rec_extra,
+                    }
+                )
                 ocr_text = MOCK["ocr_text"]
                 address_text = MOCK["address_text"]
                 trim_mode = MOCK["trim_mode"]
             behavior = mock_behavior("nvidia", key, model)
             if behavior == "empty":
                 if is_cv:
-                    self._send_json(200, {
-                        "data": [{"index": 0, "text_detections": []}],
-                        "model": DEFAULT_NVIDIA_CV_MODEL,
-                        "usage": {"images": 1},
-                    })
+                    self._send_json(
+                        200,
+                        {
+                            "data": [{"index": 0, "text_detections": []}],
+                            "model": DEFAULT_NVIDIA_CV_MODEL,
+                            "usage": {"images": 1},
+                        },
+                    )
                 else:
                     self._send_json(200, {"choices": [{"message": {"content": "   "}}]})
                 return
@@ -470,11 +558,14 @@ class MockHandler(BaseHTTPRequestHandler):
                     }
                     for line in cv_lines
                 ]
-                self._send_json(200, {
-                    "data": [{"index": 0, "text_detections": detections}],
-                    "model": DEFAULT_NVIDIA_CV_MODEL,
-                    "usage": {"images": 1},
-                })
+                self._send_json(
+                    200,
+                    {
+                        "data": [{"index": 0, "text_detections": detections}],
+                        "model": DEFAULT_NVIDIA_CV_MODEL,
+                        "usage": {"images": 1},
+                    },
+                )
                 return
             if kind == "image":
                 if "ADDRESS_TEST" in prompt and address_text:
@@ -534,7 +625,10 @@ def stop_server() -> None:
             pass
     subprocess.run(
         ["systemctl", "--user", "stop", "ocr-router-server.scope"],
-        env=SERVER_ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
+        env=SERVER_ENV,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=10,
     )
     # Wait until port is release / no listener
     for _ in range(20):
@@ -577,13 +671,29 @@ def launch_server(mock_mode: bool) -> subprocess.Popen:
     log_path = LOGS_DIR / "server.log"
     logf = open(log_path, "w", encoding="utf-8")
     cmd = [
-        "systemd-run", "--user", "--scope", "--unit=ocr-router-server",
-        "-p", "MemoryHigh=450M", "-p", "MemoryMax=700M",
-        "nice", "-n", "5", str(VENV_PY), "-u", str(BASE_DIR / "sandbox_runner.py"), "server",
+        "systemd-run",
+        "--user",
+        "--scope",
+        "--unit=ocr-router-server",
+        "-p",
+        "MemoryHigh=450M",
+        "-p",
+        "MemoryMax=700M",
+        "nice",
+        "-n",
+        "5",
+        str(VENV_PY),
+        "-u",
+        str(BASE_DIR / "sandbox_runner.py"),
+        "server",
     ]
     try:
         proc = subprocess.Popen(
-            cmd, cwd=str(BASE_DIR), env=env, stdout=logf, stderr=subprocess.STDOUT,
+            cmd,
+            cwd=str(BASE_DIR),
+            env=env,
+            stdout=logf,
+            stderr=subprocess.STDOUT,
             start_new_session=True,
         )
     finally:
@@ -625,10 +735,13 @@ def make_bilingual_png() -> bytes:
     img = Image.new("RGB", (1100, 300), "white")
     draw = ImageDraw.Draw(img)
     deva = _font([str(MODELS_DIR / "NotoSansDevanagari.ttf")], 50)
-    latin = _font([
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    ], 44)
+    latin = _font(
+        [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        ],
+        44,
+    )
     draw.text((30, 20), "भारत सरकार", font=deva, fill="black")
     draw.text((30, 100), "कुल राशि 1500", font=deva, fill="black")
     draw.text((30, 200), "INVOICE NO: AB-1234", font=latin, fill="black")
@@ -640,10 +753,13 @@ def make_bilingual_png() -> bytes:
 def make_text_png(text: str, size=(900, 180), font_size=44) -> bytes:
     img = Image.new("RGB", size, "white")
     draw = ImageDraw.Draw(img)
-    latin = _font([
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    ], font_size)
+    latin = _font(
+        [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        ],
+        font_size,
+    )
     draw.text((30, 45), text, font=latin, fill="black")
     buf = io.BytesIO()
     img.save(buf, format="PNG")
@@ -653,13 +769,17 @@ def make_text_png(text: str, size=(900, 180), font_size=44) -> bytes:
 # ---------------------------------------------------------------------------
 # HTTP helpers
 # ---------------------------------------------------------------------------
-def post_json(client: httpx.Client, image: bytes, api_key: str | None = API_KEY, **fields) -> httpx.Response:
+def post_json(
+    client: httpx.Client, image: bytes, api_key: str | None = API_KEY, **fields
+) -> httpx.Response:
     headers = {"X-API-Key": api_key} if api_key is not None else {}
     payload = {"image_base64": base64.b64encode(image).decode("ascii"), **fields}
     return client.post("/ocr", headers=headers, json=payload)
 
 
-def post_multipart(client: httpx.Client, image: bytes, api_key: str | None = API_KEY, **fields) -> httpx.Response:
+def post_multipart(
+    client: httpx.Client, image: bytes, api_key: str | None = API_KEY, **fields
+) -> httpx.Response:
     headers = {"X-API-Key": api_key} if api_key is not None else {}
     files = {"file": ("image.png", image, "image/png")}
     data: dict[str, str] = {}
@@ -676,7 +796,9 @@ def post_multipart(client: httpx.Client, image: bytes, api_key: str | None = API
 
 
 def admin_add_key(admin: httpx.Client, provider: str, label: str, api_key: str) -> dict:
-    r = admin.post("/admin/api/keys", json={"provider": provider, "label": label, "api_key": api_key})
+    r = admin.post(
+        "/admin/api/keys", json={"provider": provider, "label": label, "api_key": api_key}
+    )
     assert r.status_code in (200, 201), f"add key failed {r.status_code}: {r.text[:300]}"
     return r.json()["key"]
 
@@ -802,7 +924,10 @@ def ensure_tunnel_url() -> str:
         try:
             proc = subprocess.Popen(
                 [str(VENV_PY), "-u", str(BASE_DIR / "sandbox_runner.py"), "tunnel"],
-                cwd=str(BASE_DIR), stdout=logf, stderr=subprocess.STDOUT, start_new_session=True,
+                cwd=str(BASE_DIR),
+                stdout=logf,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
             )
         finally:
             logf.close()
@@ -815,7 +940,10 @@ def ensure_tunnel_url() -> str:
                 break
             time.sleep(0.5)
         if not extract_tunnel_url():
-            raise RuntimeError("cloudflared did not print a trycloudflare URL within 20s: " + (LOGS_DIR / "tunnel.log").read_text(errors="replace")[-800:])
+            raise RuntimeError(
+                "cloudflared did not print a trycloudflare URL within 20s: "
+                + (LOGS_DIR / "tunnel.log").read_text(errors="replace")[-800:]
+            )
     url = extract_tunnel_url()
     assert url, "tunnel URL missing from logs/tunnel.log"
     assert tunnel_alive(), "cloudflared process is not running"
@@ -845,13 +973,15 @@ admin: httpx.Client
 anon: httpx.Client
 
 
-def state_reset_with_keys(gem: list[tuple[str, str]], nv: list[tuple[str, str]] | None = None) -> dict[str, int]:
+def state_reset_with_keys(
+    gem: list[tuple[str, str]], nv: list[tuple[str, str]] | None = None
+) -> dict[str, int]:
     """Delete all keys, add fresh keys in order. Returns label -> id."""
     admin_delete_all_keys(admin)
     ids: dict[str, int] = {}
     for label, key in gem:
         ids[label] = admin_add_key(admin, "gemini", label, key)["id"]
-    for label, key in (nv or []):
+    for label, key in nv or []:
         ids[label] = admin_add_key(admin, "nvidia", label, key)["id"]
     return ids
 
@@ -910,7 +1040,10 @@ def main() -> int:
             assert not missing, f"missing ports={missing}"
             return "80/443/5432/6379 still listening"
 
-        run_case("Isolation: existing services untouched (ports 80/443/5432/6379)", case_existing_services)
+        run_case(
+            "Isolation: existing services untouched (ports 80/443/5432/6379)",
+            case_existing_services,
+        )
 
         def case_process_hardening() -> str:
             pid = int((BASE_DIR / "server.pid").read_text().strip())
@@ -923,7 +1056,12 @@ def main() -> int:
                 if b"=" in item:
                     k, v = item.split(b"=", 1)
                     env_map[k.decode(errors="ignore")] = v.decode(errors="ignore")
-            for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+            for var in (
+                "OMP_NUM_THREADS",
+                "OPENBLAS_NUM_THREADS",
+                "MKL_NUM_THREADS",
+                "NUMEXPR_NUM_THREADS",
+            ):
                 assert env_map.get(var) == "1", f"{var}={env_map.get(var)!r}"
             cgroup = Path(f"/proc/{pid}/cgroup").read_text().strip()
             assert "ocr-router-server.scope" in cgroup, f"cgroup={cgroup}"
@@ -931,10 +1069,15 @@ def main() -> int:
             cg_dir = Path("/sys/fs/cgroup") / scope_rel.lstrip("/")
             mmax = (cg_dir / "memory.max").read_text().strip()
             mhigh = (cg_dir / "memory.high").read_text().strip()
-            assert mmax == str(700 * 1024 * 1024) and mhigh == str(450 * 1024 * 1024), f"memory.max={mmax} memory.high={mhigh}"
+            assert mmax == str(700 * 1024 * 1024) and mhigh == str(450 * 1024 * 1024), (
+                f"memory.max={mmax} memory.high={mhigh}"
+            )
             return f"pid={pid} nice=5 mem_high=450M mem_max=700M scope=ocr-router-server.scope"
 
-        run_case("Isolation: nice=5 + transient scope MemoryHigh=450M/MemoryMax=700M + thread env=1", case_process_hardening)
+        run_case(
+            "Isolation: nice=5 + transient scope MemoryHigh=450M/MemoryMax=700M + thread env=1",
+            case_process_hardening,
+        )
 
         def case_sandbox_isolation() -> str:
             pid = int((BASE_DIR / "server.pid").read_text().strip())
@@ -944,7 +1087,9 @@ def main() -> int:
                 if b"=" in item:
                     k, v = item.split(b"=", 1)
                     env_map[k.decode(errors="ignore")] = v.decode(errors="ignore")
-            assert env_map.get("OCR_SANDBOXED") == "1", f"OCR_SANDBOXED={env_map.get('OCR_SANDBOXED')!r}"
+            assert env_map.get("OCR_SANDBOXED") == "1", (
+                f"OCR_SANDBOXED={env_map.get('OCR_SANDBOXED')!r}"
+            )
             child = sandbox_child_pid(pid)
             root = Path(f"/proc/{child}/root")
             proj = root / "home/aiuser/projects/ocr/tmp-ocr-router"
@@ -953,15 +1098,22 @@ def main() -> int:
             assert env_map.get("ADMIN_PASSWORD_HMAC"), "ADMIN_PASSWORD_HMAC missing in sandbox env"
             assert "ADMIN_PASSWORD" not in env_map, "plaintext ADMIN_PASSWORD entered sandbox env"
             assert "OCR_API_KEY" not in env_map, "plaintext OCR_API_KEY entered sandbox env"
-            assert re.fullmatch(r"[0-9a-f]{64}", env_map.get("OCR_API_KEY_SHA256", "")), "legacy key hash missing"
+            assert re.fullmatch(r"[0-9a-f]{64}", env_map.get("OCR_API_KEY_SHA256", "")), (
+                "legacy key hash missing"
+            )
             assert not (proj / ".env").exists(), ".env is visible inside server sandbox"
             assert not (proj / "logs").exists(), "logs directory is visible inside server sandbox"
-            assert not (proj / "sandbox_runner.py").exists(), "runner is visible inside server sandbox"
+            assert not (proj / "sandbox_runner.py").exists(), (
+                "runner is visible inside server sandbox"
+            )
             assert not (root / "usr/bin/sh").exists(), "/usr/bin/sh visible inside server sandbox"
             assert not (root / "bin/sh").exists(), "/bin/sh visible inside server sandbox"
             return f"server sandbox child pid={child}: .env/shell/logs hidden; router.db rw only"
 
-        run_case("Isolation: Bubblewrap server sandbox hides .env, logs, host shell and home", case_sandbox_isolation)
+        run_case(
+            "Isolation: Bubblewrap server sandbox hides .env, logs, host shell and home",
+            case_sandbox_isolation,
+        )
 
         def case_file_modes() -> str:
             for name in (".env", "router.db"):
@@ -979,8 +1131,18 @@ def main() -> int:
                 assert k in d, f"missing {k}"
             assert d["status"] == "ok" and d["mode"] == "on_demand"
             # Public health must not leak host telemetry/configuration.
-            for k in ("rss_mb", "load_5m", "uptime_s", "loaded_engines", "available_engines",
-                      "cache_count", "local_model", "pause_public_ocr", "force_local_only", "today_stats"):
+            for k in (
+                "rss_mb",
+                "load_5m",
+                "uptime_s",
+                "loaded_engines",
+                "available_engines",
+                "cache_count",
+                "local_model",
+                "pause_public_ocr",
+                "force_local_only",
+                "today_stats",
+            ):
                 assert k not in d, f"public /health leaked {k}"
             for secret in (API_KEY, ADMIN_PASSWORD, load_env_value("SESSION_SECRET")):
                 assert secret not in r.text, "secret leaked in /health"
@@ -1002,29 +1164,54 @@ def main() -> int:
 
         def case_auth_failure_rate_limit() -> str:
             ip = "203.0.113.88"
-            payload = {"image_base64": base64.b64encode(tiny_png).decode("ascii"), "engine": "does-not-exist"}
+            payload = {
+                "image_base64": base64.b64encode(tiny_png).decode("ascii"),
+                "engine": "does-not-exist",
+            }
             statuses = []
             for _ in range(30):
-                r = httpx.post(f"{LOCAL}/ocr", headers={"X-API-Key": "wrong-key", "CF-Connecting-IP": ip}, json=payload, timeout=15.0, trust_env=False)
+                r = httpx.post(
+                    f"{LOCAL}/ocr",
+                    headers={"X-API-Key": "wrong-key", "CF-Connecting-IP": ip},
+                    json=payload,
+                    timeout=15.0,
+                    trust_env=False,
+                )
                 statuses.append(r.status_code)
             assert statuses == [401] * 30, f"unexpected statuses: {set(statuses)}"
-            r31 = httpx.post(f"{LOCAL}/ocr", headers={"X-API-Key": "wrong-key", "CF-Connecting-IP": ip}, json=payload, timeout=15.0, trust_env=False)
+            r31 = httpx.post(
+                f"{LOCAL}/ocr",
+                headers={"X-API-Key": "wrong-key", "CF-Connecting-IP": ip},
+                json=payload,
+                timeout=15.0,
+                trust_env=False,
+            )
             assert r31.status_code == 429, f"31st failed auth -> {r31.status_code}"
             r_other = httpx.post(
-                f"{LOCAL}/ocr", headers={"X-API-Key": API_KEY, "CF-Connecting-IP": "203.0.113.89"},
-                json={}, timeout=15.0, trust_env=False,
+                f"{LOCAL}/ocr",
+                headers={"X-API-Key": API_KEY, "CF-Connecting-IP": "203.0.113.89"},
+                json={},
+                timeout=15.0,
+                trust_env=False,
             )
-            assert r_other.status_code == 400, f"other IP with valid key should pass auth (400 bad body), got {r_other.status_code}"
+            assert r_other.status_code == 400, (
+                f"other IP with valid key should pass auth (400 bad body), got {r_other.status_code}"
+            )
             return "30 bad-key failures -> 30x401 then 429 per IP; other IP/valid key unaffected"
 
-        run_case("Auth guard: bad API key attempts are rate-limited per IP", case_auth_failure_rate_limit)
+        run_case(
+            "Auth guard: bad API key attempts are rate-limited per IP", case_auth_failure_rate_limit
+        )
 
         def case_cors() -> str:
-            r = anon.options("/ocr", headers={
-                "Origin": "https://example.com",
-                "Access-Control-Request-Method": "POST",
-                "Access-Control-Request-Headers": "X-API-Key, Content-Type",
-            })
+            r = anon.options(
+                "/ocr",
+                headers={
+                    "Origin": "https://example.com",
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": "X-API-Key, Content-Type",
+                },
+            )
             assert r.status_code == 200, f"OPTIONS /ocr -> {r.status_code}"
             methods = r.headers.get("access-control-allow-methods", "")
             allow_headers = r.headers.get("access-control-allow-headers", "")
@@ -1032,14 +1219,21 @@ def main() -> int:
             assert "POST" in methods and "OPTIONS" in methods and "GET" in methods
             assert "X-API-Key" in allow_headers and "Content-Type" in allow_headers
             # /admin must NOT be exposed in CORS
-            r2 = anon.options("/admin", headers={
-                "Origin": "https://evil.example",
-                "Access-Control-Request-Method": "GET",
-            })
-            assert "access-control-allow-origin" not in {k.lower() for k in r2.headers.keys()}, "admin CORS exposed"
+            r2 = anon.options(
+                "/admin",
+                headers={
+                    "Origin": "https://evil.example",
+                    "Access-Control-Request-Method": "GET",
+                },
+            )
+            assert "access-control-allow-origin" not in {k.lower() for k in r2.headers.keys()}, (
+                "admin CORS exposed"
+            )
             r3 = anon.get("/admin", headers={"Origin": "https://evil.example"})
             assert r3.status_code == 200
-            assert "access-control-allow-origin" not in {k.lower() for k in r3.headers.keys()}, "admin response has CORS header"
+            assert "access-control-allow-origin" not in {k.lower() for k in r3.headers.keys()}, (
+                "admin response has CORS header"
+            )
             return f"OPTIONS /ocr 200 methods={methods}; /admin has no CORS headers"
 
         run_case("CORS: GET/POST/OPTIONS + X-API-Key/Content-Type; /admin not exposed", case_cors)
@@ -1059,7 +1253,10 @@ def main() -> int:
             assert r.status_code == 413, f">10MB -> {r.status_code}"
             return "corrupt 400, bad base64 400, unknown engine 400, bad post_rules 400, >10MB 413"
 
-        run_case("Guards: corrupt image 400, bad base64 400, unknown engine 400, >10MB 413", case_guard_errors)
+        run_case(
+            "Guards: corrupt image 400, bad base64 400, unknown engine 400, >10MB 413",
+            case_guard_errors,
+        )
 
         # ------------------------------------------------------------------
         # 3. Admin security audit
@@ -1080,14 +1277,19 @@ def main() -> int:
             r = anon.get("/admin")
             assert r.status_code == 200
             assert "text/html" in r.headers.get("content-type", "")
-            assert 'type="password"' in r.text and "Sign in" in r.text and 'id="login-btn"' in r.text
+            assert (
+                'type="password"' in r.text and "Sign in" in r.text and 'id="login-btn"' in r.text
+            )
             assert "/admin/app.js" in r.text
             assert r.headers.get("x-frame-options") == "DENY"
             assert r.headers.get("x-content-type-options") == "nosniff"
             xrt = r.headers.get("x-robots-tag", "").lower()
             assert "noindex" in xrt and "nofollow" in xrt
             csp = r.headers.get("content-security-policy", "")
-            assert "script-src 'self'" in csp and "unsafe-inline" not in csp.split("script-src")[1].split(";")[0], csp
+            assert (
+                "script-src 'self'" in csp
+                and "unsafe-inline" not in csp.split("script-src")[1].split(";")[0]
+            ), csp
             assert "frame-ancestors 'none'" in csp
             js = anon.get("/admin/app.js")
             assert js.status_code == 200 and "javascript" in js.headers.get("content-type", "")
@@ -1101,7 +1303,11 @@ def main() -> int:
             assert r.status_code == 401, f"no cookie -> {r.status_code}"
             r = anon.get("/admin/api/keys", headers={"X-API-Key": API_KEY})
             assert r.status_code == 401, f"OCR_API_KEY -> {r.status_code}"
-            r = anon.patch("/admin/api/settings", headers={"X-API-Key": API_KEY}, json={"pause_public_ocr": True})
+            r = anon.patch(
+                "/admin/api/settings",
+                headers={"X-API-Key": API_KEY},
+                json={"pause_public_ocr": True},
+            )
             assert r.status_code == 401, f"settings with OCR_API_KEY -> {r.status_code}"
             r = anon.get("/admin/api/overview", headers={"X-API-Key": API_KEY})
             assert r.status_code == 401, f"overview with OCR_API_KEY -> {r.status_code}"
@@ -1109,12 +1315,22 @@ def main() -> int:
             assert r.status_code == 401, f"forged cookie -> {r.status_code}"
             return "no cookie / OCR_API_KEY / forged cookie all 401"
 
-        run_case("Admin security: admin API rejects missing cookie, forged cookie, OCR_API_KEY", case_admin_unauthorized)
+        run_case(
+            "Admin security: admin API rejects missing cookie, forged cookie, OCR_API_KEY",
+            case_admin_unauthorized,
+        )
 
         def case_admin_login_cookie() -> str:
             # Login without the anti-CSRF header is rejected even with the right password.
-            r_no_hdr = httpx.post(f"{LOCAL}/admin/api/login", json={"password": ADMIN_PASSWORD}, timeout=15.0, trust_env=False)
-            assert r_no_hdr.status_code == 403, f"login without CSRF header -> {r_no_hdr.status_code}"
+            r_no_hdr = httpx.post(
+                f"{LOCAL}/admin/api/login",
+                json={"password": ADMIN_PASSWORD},
+                timeout=15.0,
+                trust_env=False,
+            )
+            assert r_no_hdr.status_code == 403, (
+                f"login without CSRF header -> {r_no_hdr.status_code}"
+            )
             r = admin.post("/admin/api/login", json={"password": ADMIN_PASSWORD})
             assert r.status_code == 200, f"login -> {r.status_code}: {r.text[:200]}"
             sc = r.headers.get("set-cookie", "")
@@ -1123,19 +1339,28 @@ def main() -> int:
             assert "httponly" in low, sc
             assert "samesite=strict" in low, sc
             assert "path=/" in low, sc
-            assert "secure" not in low.replace("samesite=strict", ""), f"Secure set over local http: {sc}"
+            assert "secure" not in low.replace("samesite=strict", ""), (
+                f"Secure set over local http: {sc}"
+            )
             r = admin.get("/admin/api/keys")
             assert r.status_code == 200, f"cookie auth failed: {r.status_code}"
             return "200, HttpOnly, SameSite=Strict, Path=/, 12h Max-Age"
 
-        run_case("Admin auth: login sets signed HttpOnly SameSite=Strict cookie", case_admin_login_cookie)
+        run_case(
+            "Admin auth: login sets signed HttpOnly SameSite=Strict cookie", case_admin_login_cookie
+        )
 
         def case_admin_secure_cookie() -> str:
             r = httpx.post(
                 f"{LOCAL}/admin/api/login",
                 json={"password": ADMIN_PASSWORD},
-                headers={"X-Forwarded-Proto": "https", "CF-Connecting-IP": "203.0.113.77", **ADMIN_HEADERS},
-                timeout=15.0, trust_env=False,
+                headers={
+                    "X-Forwarded-Proto": "https",
+                    "CF-Connecting-IP": "203.0.113.77",
+                    **ADMIN_HEADERS,
+                },
+                timeout=15.0,
+                trust_env=False,
             )
             assert r.status_code == 200, f"https-header login -> {r.status_code}"
             sc = r.headers.get("set-cookie", "")
@@ -1144,28 +1369,54 @@ def main() -> int:
             assert "httponly" in low and "samesite=strict" in low
             return "Secure flag present when X-Forwarded-Proto=https"
 
-        run_case("Admin auth: cookie Secure flag honored behind Cloudflare https", case_admin_secure_cookie)
+        run_case(
+            "Admin auth: cookie Secure flag honored behind Cloudflare https",
+            case_admin_secure_cookie,
+        )
 
         def case_admin_login_lockout() -> str:
             headers = {"CF-Connecting-IP": "203.0.113.50", **ADMIN_HEADERS}
             statuses = []
             for _ in range(5):
-                r = httpx.post(f"{LOCAL}/admin/api/login", json={"password": "definitely-wrong"}, headers=headers, timeout=15.0, trust_env=False)
+                r = httpx.post(
+                    f"{LOCAL}/admin/api/login",
+                    json={"password": "definitely-wrong"},
+                    headers=headers,
+                    timeout=15.0,
+                    trust_env=False,
+                )
                 statuses.append(r.status_code)
             assert statuses == [401] * 5, f"first five wrong attempts -> {statuses}"
-            r6 = httpx.post(f"{LOCAL}/admin/api/login", json={"password": "definitely-wrong"}, headers=headers, timeout=15.0, trust_env=False)
+            r6 = httpx.post(
+                f"{LOCAL}/admin/api/login",
+                json={"password": "definitely-wrong"},
+                headers=headers,
+                timeout=15.0,
+                trust_env=False,
+            )
             assert r6.status_code == 429, f"6th attempt -> {r6.status_code}"
-            r7 = httpx.post(f"{LOCAL}/admin/api/login", json={"password": ADMIN_PASSWORD}, headers=headers, timeout=15.0, trust_env=False)
+            r7 = httpx.post(
+                f"{LOCAL}/admin/api/login",
+                json={"password": ADMIN_PASSWORD},
+                headers=headers,
+                timeout=15.0,
+                trust_env=False,
+            )
             assert r7.status_code == 429, f"correct password while locked -> {r7.status_code}"
             # Another client IP is not locked
             r8 = httpx.post(
-                f"{LOCAL}/admin/api/login", json={"password": ADMIN_PASSWORD},
-                headers={"CF-Connecting-IP": "203.0.113.51", **ADMIN_HEADERS}, timeout=15.0, trust_env=False,
+                f"{LOCAL}/admin/api/login",
+                json={"password": ADMIN_PASSWORD},
+                headers={"CF-Connecting-IP": "203.0.113.51", **ADMIN_HEADERS},
+                timeout=15.0,
+                trust_env=False,
             )
             assert r8.status_code == 200, f"different IP -> {r8.status_code}"
             return "5x401 then 429 per CF-Connecting-IP; other IP unaffected"
 
-        run_case("Admin auth: 5 failed logins lock IP for 15 min (6th -> 429)", case_admin_login_lockout)
+        run_case(
+            "Admin auth: 5 failed logins lock IP for 15 min (6th -> 429)", case_admin_login_lockout
+        )
 
         def case_admin_csrf() -> str:
             # Authenticated mutating admin request without the custom header -> 403.
@@ -1173,7 +1424,8 @@ def main() -> int:
                 f"{LOCAL}/admin/api/settings",
                 json={"pause_public_ocr": True},
                 cookies=admin.cookies,
-                timeout=15.0, trust_env=False,
+                timeout=15.0,
+                trust_env=False,
             )
             assert r.status_code == 403, f"missing CSRF header -> {r.status_code}"
             # Setting unchanged
@@ -1181,12 +1433,15 @@ def main() -> int:
             r2 = httpx.post(
                 f"{LOCAL}/admin/api/cache/clear",
                 cookies=admin.cookies,
-                timeout=15.0, trust_env=False,
+                timeout=15.0,
+                trust_env=False,
             )
             assert r2.status_code == 403, f"cache clear without CSRF -> {r2.status_code}"
             return "authenticated POST/PATCH without X-Requested-With -> 403; state unchanged"
 
-        run_case("Admin security: state-changing admin APIs require anti-CSRF header", case_admin_csrf)
+        run_case(
+            "Admin security: state-changing admin APIs require anti-CSRF header", case_admin_csrf
+        )
 
         dummy_id = {"id": 0}
 
@@ -1209,7 +1464,9 @@ def main() -> int:
             assert r.status_code == 200 and r.json()["key"]["enabled"] is True
             return "raw key never returned; mask=AIza••••9f3a; enable/disable works"
 
-        run_case("Admin keys: write-only raw key, masked response, enable/disable", case_key_masking)
+        run_case(
+            "Admin keys: write-only raw key, masked response, enable/disable", case_key_masking
+        )
 
         def case_key_live_test() -> str:
             mock_reset()
@@ -1245,7 +1502,11 @@ def main() -> int:
             assert j["key"]["cooldown_remaining_s"] > 0
             r = admin.post(f"/admin/api/keys/{kid}/reset")
             j = r.json()
-            assert r.status_code == 200 and j["key"]["status"] == "healthy" and j["key"]["cooldown_remaining_s"] == 0, j
+            assert (
+                r.status_code == 200
+                and j["key"]["status"] == "healthy"
+                and j["key"]["cooldown_remaining_s"] == 0
+            ), j
             r = admin.delete(f"/admin/api/keys/{kid}")
             assert r.status_code == 200
             mock_reset()
@@ -1254,10 +1515,13 @@ def main() -> int:
         run_case("Admin keys: live test + reset cooldown updates status", case_key_live_test)
 
         if dummy_id["id"]:
-            run_case("Admin keys: delete key", lambda: (
-                admin.delete(f"/admin/api/keys/{dummy_id['id']}").raise_for_status(),
-                "deleted",
-            )[1])
+            run_case(
+                "Admin keys: delete key",
+                lambda: (
+                    admin.delete(f"/admin/api/keys/{dummy_id['id']}").raise_for_status(),
+                    "deleted",
+                )[1],
+            )
 
         def case_admin_overview() -> str:
             r = admin.get("/admin/api/overview")
@@ -1280,18 +1544,34 @@ def main() -> int:
             assert s["fallback_models"] == ["gemini-3.1-flash-lite", "gemma-4-31b-it"]
             assert s["system_prompt"]
             # Full host/telemetry health is admin-only and still complete.
-            for k in ("local_time_ist", "load_5m", "active_threads", "onnx_threads",
-                      "loaded_engines", "available_engines", "rss_mb", "uptime_s", "cache_count",
-                      "pause_public_ocr", "force_local_only", "local_model"):
+            for k in (
+                "local_time_ist",
+                "load_5m",
+                "active_threads",
+                "onnx_threads",
+                "loaded_engines",
+                "available_engines",
+                "rss_mb",
+                "uptime_s",
+                "cache_count",
+                "pause_public_ocr",
+                "force_local_only",
+                "local_model",
+            ):
                 assert k in h, f"admin health missing {k}"
             assert h["active_threads"] == 1 and h["onnx_threads"] == 1
             assert h["local_model"] == "ppocr_v5_devanagari"
             assert h["local_models"] == {"local": "ppocr_v5_devanagari", "local_en": "ppocr_v5_en"}
             assert "local" in h["available_engines"] and "local_en" in h["available_engines"]
-            assert h["loaded_engines"] == [], f"local engine should be on-demand at startup: {h['loaded_engines']}"
+            assert h["loaded_engines"] == [], (
+                f"local engine should be on-demand at startup: {h['loaded_engines']}"
+            )
             return f"rss_mb={h['rss_mb']} load_5m={h['load_5m']} cache_count={d['cache_count']} settings+health defaults ok"
 
-        run_case("Admin overview: live rss/load/onnx_threads/cache/settings/stats available", case_admin_overview)
+        run_case(
+            "Admin overview: live rss/load/onnx_threads/cache/settings/stats available",
+            case_admin_overview,
+        )
 
         def case_model_discovery() -> str:
             mock_reset()
@@ -1308,7 +1588,9 @@ def main() -> int:
             assert "nvidia/nemotron-3.5-super-vl-120b-a12b" in d["nvidia"], d["nvidia"]
             assert DEFAULT_NVIDIA_CV_MODEL in d["nvidia"], d["nvidia"]
             assert "meta/llama-3.2-90b-vision-instruct" in d["nvidia"], d["nvidia"]
-            assert any(m["id"] == "local_en" and m["model"] == "ppocr_v5_en" for m in d["local_models"]), d["local_models"]
+            assert any(
+                m["id"] == "local_en" and m["model"] == "ppocr_v5_en" for m in d["local_models"]
+            ), d["local_models"]
             with MOCK_LOCK:
                 c1 = (MOCK["gemini_model_list_calls"], MOCK["nvidia_model_list_calls"])
             assert c1[0] >= 1 and c1[1] >= 1, c1
@@ -1322,12 +1604,17 @@ def main() -> int:
             admin_delete_all_keys(admin)
             r3 = admin.get("/admin/api/models?refresh=1")
             d3 = r3.json()
-            assert d3["sources"]["gemini"] == "fallback" and d3["sources"]["nvidia"] == "fallback", d3["sources"]
+            assert (
+                d3["sources"]["gemini"] == "fallback" and d3["sources"]["nvidia"] == "fallback"
+            ), d3["sources"]
             assert "gemini-3.5-flash-lite" in d3["gemini"] and DEFAULT_NVIDIA_MODEL in d3["nvidia"]
             assert DEFAULT_NVIDIA_CV_MODEL in d3["nvidia"], d3["nvidia"]
             return f"live lists: gemini={len(d['gemini'])} models, nvidia={len(d['nvidia'])} models; cache + static fallback OK"
 
-        run_case("Admin models: provider API discovery, cache, static fallback, local model list", case_model_discovery)
+        run_case(
+            "Admin models: provider API discovery, cache, static fallback, local model list",
+            case_model_discovery,
+        )
 
         def case_user_keys() -> str:
             mock_reset()
@@ -1347,11 +1634,19 @@ def main() -> int:
             assert created["generated"] is True and str(created["api_key"]).startswith("ocr_")
             gen_key = created["api_key"]
             gen_id = int(created["key"]["id"])
-            assert gen_key not in admin.get("/admin/api/user-keys").text, "raw generated key listed again"
+            assert gen_key not in admin.get("/admin/api/user-keys").text, (
+                "raw generated key listed again"
+            )
             with sqlite3.connect(BASE_DIR / "router.db") as conn:
-                row = conn.execute("SELECT key_hash FROM user_keys WHERE id=?", (gen_id,)).fetchone()
-            assert row and row[0] == hashlib.sha256(gen_key.encode()).hexdigest(), "user key not stored as SHA-256 hash"
-            assert gen_key.encode() not in (BASE_DIR / "router.db").read_bytes(), "raw generated key stored in DB"
+                row = conn.execute(
+                    "SELECT key_hash FROM user_keys WHERE id=?", (gen_id,)
+                ).fetchone()
+            assert row and row[0] == hashlib.sha256(gen_key.encode()).hexdigest(), (
+                "user key not stored as SHA-256 hash"
+            )
+            assert gen_key.encode() not in (BASE_DIR / "router.db").read_bytes(), (
+                "raw generated key stored in DB"
+            )
             admin_clear_cache(admin)
             rr = post_multipart(client, tiny_png, api_key=gen_key, engine="gemini")
             assert rr.status_code == 200, f"generated key OCR -> {rr.status_code}: {rr.text[:200]}"
@@ -1359,13 +1654,28 @@ def main() -> int:
             row_gen = next(k for k in keys_after if int(k["id"]) == gen_id)
             assert row_gen["request_count"] >= 1 and row_gen["last_used_at"], row_gen
             # Disable revokes immediately; re-enable restores.
-            assert admin.patch(f"/admin/api/user-keys/{gen_id}", json={"enabled": False}).status_code == 200
-            assert post_multipart(client, tiny_png, api_key=gen_key, engine="gemini").status_code == 401
-            assert admin.patch(f"/admin/api/user-keys/{gen_id}", json={"enabled": True}).status_code == 200
+            assert (
+                admin.patch(f"/admin/api/user-keys/{gen_id}", json={"enabled": False}).status_code
+                == 200
+            )
+            assert (
+                post_multipart(client, tiny_png, api_key=gen_key, engine="gemini").status_code
+                == 401
+            )
+            assert (
+                admin.patch(f"/admin/api/user-keys/{gen_id}", json={"enabled": True}).status_code
+                == 200
+            )
             admin_clear_cache(admin)
-            assert post_multipart(client, tiny_png, api_key=gen_key, engine="gemini").status_code == 200
+            assert (
+                post_multipart(client, tiny_png, api_key=gen_key, engine="gemini").status_code
+                == 200
+            )
             assert admin.delete(f"/admin/api/user-keys/{gen_id}").status_code == 200
-            assert post_multipart(client, tiny_png, api_key=gen_key, engine="gemini").status_code == 401
+            assert (
+                post_multipart(client, tiny_png, api_key=gen_key, engine="gemini").status_code
+                == 401
+            )
             # Custom key: not echoed back, works, then revoke.
             custom = "custom-user-key-abcdef123456"
             rc = admin.post("/admin/api/user-keys", json={"label": "uk-custom", "api_key": custom})
@@ -1375,25 +1685,35 @@ def main() -> int:
             cid = int(cd["key"]["id"])
             assert custom not in admin.get("/admin/api/user-keys").text
             admin_clear_cache(admin)
-            assert post_multipart(client, tiny_png, api_key=custom, engine="gemini").status_code == 200
+            assert (
+                post_multipart(client, tiny_png, api_key=custom, engine="gemini").status_code == 200
+            )
             assert admin.delete(f"/admin/api/user-keys/{cid}").status_code == 200
-            assert post_multipart(client, tiny_png, api_key=custom, engine="gemini").status_code == 401
+            assert (
+                post_multipart(client, tiny_png, api_key=custom, engine="gemini").status_code == 401
+            )
             # Legacy env key still works.
             admin_clear_cache(admin)
             assert post_multipart(client, tiny_png, engine="gemini").status_code == 200
             return "generated+custom user keys work, hashed at rest, revoke immediately; legacy env key works"
 
-        run_case("Admin user keys: generated/write-once, hashed storage, enable/disable/delete, legacy key", case_user_keys)
+        run_case(
+            "Admin user keys: generated/write-once, hashed storage, enable/disable/delete, legacy key",
+            case_user_keys,
+        )
 
         # ------------------------------------------------------------------
         # 4. Routing & fallback logic (mocked upstream HTTP)
         # ------------------------------------------------------------------
         def case_tiny_crop_gemma_first() -> str:
             mock_reset()
-            ids = state_reset_with_keys([
-                ("g-route-1", "AIzaSyRoutingKey0000000000000000000001"),
-                ("g-route-2", "AIzaSyRoutingKey0000000000000000000002"),
-            ], [("nv-route-1", "nvapi-RoutingNvidiaKey00000000000000001")])
+            state_reset_with_keys(
+                [
+                    ("g-route-1", "AIzaSyRoutingKey0000000000000000000001"),
+                    ("g-route-2", "AIzaSyRoutingKey0000000000000000000002"),
+                ],
+                [("nv-route-1", "nvapi-RoutingNvidiaKey00000000000000001")],
+            )
             admin_clear_cache(admin)
             r = post_multipart(client, tiny_png, engine="auto")
             assert r.status_code == 200, f"{r.status_code}: {r.text[:200]}"
@@ -1405,10 +1725,15 @@ def main() -> int:
             with MOCK_LOCK:
                 recs = list(MOCK["gemini_records"])
             assert recs and recs[0]["model"] == "gemma-4-31b-it" and recs[0]["kind"] == "image"
-            assert recs[0]["thinking"] == {"thinkingBudget": 0}, f"gemma thinking not OFF: {recs[0]['thinking']}"
+            assert recs[0]["thinking"] == {"thinkingBudget": 0}, (
+                f"gemma thinking not OFF: {recs[0]['thinking']}"
+            )
             return "180x80 auto -> gemma-4-31b-it first, thinkingBudget=0, key g-route-1"
 
-        run_case("Routing: tiny crop (180x80) + engine=auto -> gemma-4-31b-it first (thinking OFF)", case_tiny_crop_gemma_first)
+        run_case(
+            "Routing: tiny crop (180x80) + engine=auto -> gemma-4-31b-it first (thinking OFF)",
+            case_tiny_crop_gemma_first,
+        )
 
         def case_large_image_standard() -> str:
             mock_reset()
@@ -1420,17 +1745,23 @@ def main() -> int:
             assert d["engine_used"] == "gemini", d
             with MOCK_LOCK:
                 recs = list(MOCK["gemini_records"])
-            assert recs and recs[0]["model"] == "gemini-3.5-flash-lite" and recs[0]["kind"] == "image"
+            assert (
+                recs and recs[0]["model"] == "gemini-3.5-flash-lite" and recs[0]["kind"] == "image"
+            )
             assert recs[0]["thinking"] is None
             return "800x600 auto -> gemini-3.5-flash-lite first"
 
-        run_case("Routing: larger image (800x600) -> gemini-3.5-flash-lite first", case_large_image_standard)
+        run_case(
+            "Routing: larger image (800x600) -> gemini-3.5-flash-lite first",
+            case_large_image_standard,
+        )
 
         def case_custom_prompt_standard() -> str:
             mock_reset()
             admin_clear_cache(admin)
             settings = admin_patch_settings(
-                admin, system_prompt="SYSTEM RULE: preserve every digit and line break.",
+                admin,
+                system_prompt="SYSTEM RULE: preserve every digit and line break.",
             )
             sys_prompt = settings["system_prompt"]
             custom = "Read only the total amount, verbatim."
@@ -1452,19 +1783,26 @@ def main() -> int:
             with MOCK_LOCK:
                 recs = list(MOCK["gemini_records"])
             expected_default = f"{sys_prompt}\n\nExtract all readable text from this image verbatim. Return only the extracted text."
-            assert recs and recs[0]["prompt"] == expected_default, recs[0]["prompt"] if recs else "no record"
+            assert recs and recs[0]["prompt"] == expected_default, (
+                recs[0]["prompt"] if recs else "no record"
+            )
             # Restore default system prompt for later cases.
             admin_patch_settings(admin, system_prompt=DEFAULT_SYSTEM_PROMPT)
             return "tiny crop + custom prompt -> gemini-3.5-flash-lite; custom prompt replaces global, global applies without custom"
 
-        run_case("Routing: tiny crop with custom prompt -> gemini-3.5-flash-lite first", case_custom_prompt_standard)
+        run_case(
+            "Routing: tiny crop with custom prompt -> gemini-3.5-flash-lite first",
+            case_custom_prompt_standard,
+        )
 
         def case_model_fallback_order() -> str:
             mock_reset()
-            state_reset_with_keys([
-                ("g-order-1", "AIzaSyOrderKey00000000000000000000001"),
-                ("g-order-2", "AIzaSyOrderKey00000000000000000000002"),
-            ])
+            state_reset_with_keys(
+                [
+                    ("g-order-1", "AIzaSyOrderKey00000000000000000000001"),
+                    ("g-order-2", "AIzaSyOrderKey00000000000000000000002"),
+                ]
+            )
             with MOCK_LOCK:
                 MOCK["gemini_model_behavior"] = {
                     "gemini-3.5-flash-lite": "500",
@@ -1482,11 +1820,16 @@ def main() -> int:
             for rec in recs:
                 if rec["model"] not in order:
                     order.append(rec["model"])
-            assert order == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-31b-it"], f"order={order}"
+            assert order == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-31b-it"], (
+                f"order={order}"
+            )
             assert all("gemini-2.5-flash" not in x["model"] for x in recs)
             return f"fallback order={order}"
 
-        run_case("Routing: standard chain falls back gemini-3.5 -> gemini-3.1 -> gemma", case_model_fallback_order)
+        run_case(
+            "Routing: standard chain falls back gemini-3.5 -> gemini-3.1 -> gemma",
+            case_model_fallback_order,
+        )
 
         def case_429_rotation() -> str:
             mock_reset()
@@ -1504,11 +1847,18 @@ def main() -> int:
             with MOCK_LOCK:
                 recs = list(MOCK["gemini_records"])
             attempted = [(x["model"], x["key"]) for x in recs if x["kind"] == "image"]
-            assert attempted[:2] == [("gemini-3.5-flash-lite", k1_raw), ("gemini-3.5-flash-lite", k2_raw)], f"attempts={attempted}"
+            assert attempted[:2] == [
+                ("gemini-3.5-flash-lite", k1_raw),
+                ("gemini-3.5-flash-lite", k2_raw),
+            ], f"attempts={attempted}"
             keys = admin_keys_by_id(admin)
             k1 = keys[ids["rot-1"]]
             k2 = keys[ids["rot-2"]]
-            assert k1["status"] == "cooldown" and k1["cooldown_remaining_s"] > 0 and k1["error_count"] >= 1, k1
+            assert (
+                k1["status"] == "cooldown"
+                and k1["cooldown_remaining_s"] > 0
+                and k1["error_count"] >= 1
+            ), k1
             assert k2["status"] == "healthy" and k2["success_count"] >= 1, k2
             # Reset cooldown via admin API
             r = admin.post(f"/admin/api/keys/{ids['rot-1']}/reset")
@@ -1517,7 +1867,9 @@ def main() -> int:
             assert k1b["status"] == "healthy" and k1b["cooldown_remaining_s"] == 0, k1b
             return "key #1 429 -> cooldown 60s; immediately rotated to key #2 (200); reset restored healthy"
 
-        run_case("Key pool rotation: simulated 429 on Gemini key #1 rotates to key #2", case_429_rotation)
+        run_case(
+            "Key pool rotation: simulated 429 on Gemini key #1 rotates to key #2", case_429_rotation
+        )
 
         def case_daily_quota_exhausted() -> str:
             mock_reset()
@@ -1534,13 +1886,15 @@ def main() -> int:
             assert k1["status"] == "exhausted", k1
             return "daily quota 429 -> exhausted (not auto-reused); next key served"
 
-        run_case("Key pool rotation: daily-quota 429 marks key exhausted", case_daily_quota_exhausted)
+        run_case(
+            "Key pool rotation: daily-quota 429 marks key exhausted", case_daily_quota_exhausted
+        )
 
         def case_cloud_fallback_nvidia() -> str:
             mock_reset()
             g_raw = "AIzaSyAllFailGemKey00000000000000000001"
             nv_raw = "nvapi-AllFailNvidiaKey00000000000000001"
-            ids = state_reset_with_keys([("gem-allfail", g_raw)], [("nv-fallback", nv_raw)])
+            state_reset_with_keys([("gem-allfail", g_raw)], [("nv-fallback", nv_raw)])
             with MOCK_LOCK:
                 MOCK["gemini_default"] = "429"
                 MOCK["nvidia_default"] = "ok"
@@ -1558,9 +1912,14 @@ def main() -> int:
             assert nrecs[0]["path"] == "/v1/chat/completions", nrecs[0]
             assert nrecs[0]["body_model"] == DEFAULT_NVIDIA_MODEL, nrecs[0]
             assert nrecs[0]["key"] == nv_raw and nrecs[0]["kind"] == "image"
-            return f"all Gemini 429 -> NVIDIA NIM {DEFAULT_NVIDIA_MODEL} served 200 (key nv-fallback)"
+            return (
+                f"all Gemini 429 -> NVIDIA NIM {DEFAULT_NVIDIA_MODEL} served 200 (key nv-fallback)"
+            )
 
-        run_case("Fallback: all Gemini keys fail -> NVIDIA NIM fallback returns 200", case_cloud_fallback_nvidia)
+        run_case(
+            "Fallback: all Gemini keys fail -> NVIDIA NIM fallback returns 200",
+            case_cloud_fallback_nvidia,
+        )
 
         def case_live_edit_nvidia_model() -> str:
             mock_reset()
@@ -1577,18 +1936,26 @@ def main() -> int:
             r = post_multipart(client, large_png, engine="auto")
             assert r.status_code == 200, f"{r.status_code}: {r.text[:200]}"
             d = r.json()
-            assert d["engine_used"] == "nvidia" and d["model_used"] == "nvidia/test-vlm-live-edit", d
+            assert (
+                d["engine_used"] == "nvidia" and d["model_used"] == "nvidia/test-vlm-live-edit"
+            ), d
             with MOCK_LOCK:
                 nrecs = list(MOCK["nvidia_records"])
             assert nrecs and nrecs[0]["path"] == "/v1/chat/completions", nrecs[:1]
-            assert nrecs[0]["model"] == "nvidia/test-vlm-live-edit" and nrecs[0]["body_model"] == "nvidia/test-vlm-live-edit", nrecs[:1]
+            assert (
+                nrecs[0]["model"] == "nvidia/test-vlm-live-edit"
+                and nrecs[0]["body_model"] == "nvidia/test-vlm-live-edit"
+            ), nrecs[:1]
             pid_after = int((BASE_DIR / "server.pid").read_text().strip())
             uptime_after = admin_health(admin)["uptime_s"]
             assert pid_before == pid_after and uptime_after >= uptime_before
             admin_patch_settings(admin, nvidia_model=DEFAULT_NVIDIA_MODEL)
             return "NVIDIA_MODEL edit applied live (no restart); default restored"
 
-        run_case("Admin settings: NVIDIA_MODEL editable live without restart", case_live_edit_nvidia_model)
+        run_case(
+            "Admin settings: NVIDIA_MODEL editable live without restart",
+            case_live_edit_nvidia_model,
+        )
 
         def case_nvidia_dual_endpoints() -> str:
             mock_reset()
@@ -1605,7 +1972,9 @@ def main() -> int:
                 r = post_json(client, tiny_png, engine="auto", model=DEFAULT_NVIDIA_CV_MODEL)
                 assert r.status_code == 200, f"{r.status_code}: {r.text[:200]}"
                 d = r.json()
-                assert d["engine_used"] == "nvidia" and d["model_used"] == DEFAULT_NVIDIA_CV_MODEL, d
+                assert (
+                    d["engine_used"] == "nvidia" and d["model_used"] == DEFAULT_NVIDIA_CV_MODEL
+                ), d
                 assert d["text"] == "cv explicit output", d
                 with MOCK_LOCK:
                     recs = list(MOCK["nvidia_records"])
@@ -1614,7 +1983,9 @@ def main() -> int:
                 assert rec["path"] == "/v1/cv/nvidia/nemotron-ocr-v2", rec
                 assert rec["model"] == DEFAULT_NVIDIA_CV_MODEL and rec["key"] == nv_raw, rec
                 assert rec["kind"] == "image" and rec["body_model"] is None, rec
-                assert rec["has_cv_input"] and rec["input_url_prefix"] == "data:image/png;base64,", rec
+                assert (
+                    rec["has_cv_input"] and rec["input_url_prefix"] == "data:image/png;base64,"
+                ), rec
 
                 # 2. NVIDIA engine with secondary model set to the CV OCR model.
                 admin_patch_settings(admin, nvidia_model=DEFAULT_NVIDIA_CV_MODEL)
@@ -1625,7 +1996,9 @@ def main() -> int:
                 r = post_multipart(client, tiny_png, engine="nvidia")
                 assert r.status_code == 200, f"{r.status_code}: {r.text[:200]}"
                 d = r.json()
-                assert d["engine_used"] == "nvidia" and d["model_used"] == DEFAULT_NVIDIA_CV_MODEL, d
+                assert (
+                    d["engine_used"] == "nvidia" and d["model_used"] == DEFAULT_NVIDIA_CV_MODEL
+                ), d
                 assert d["text"] == "cv engine output", d
                 with MOCK_LOCK:
                     recs = list(MOCK["nvidia_records"])
@@ -1691,13 +2064,20 @@ def main() -> int:
                 assert j["ok"] is True and j["status"] == "healthy", j
                 with MOCK_LOCK:
                     nrecs = list(MOCK["nvidia_records"])
-                assert nrecs and nrecs[-1]["path"] == "/v1/chat/completions" and nrecs[-1]["kind"] == "text", nrecs
+                assert (
+                    nrecs
+                    and nrecs[-1]["path"] == "/v1/chat/completions"
+                    and nrecs[-1]["kind"] == "text"
+                ), nrecs
                 return "CV OCR + Integrate VLM endpoints routed by model; Gemini empty falls back to NVIDIA; key ping OK"
             finally:
                 mock_reset()
                 admin_patch_settings(admin, nvidia_model=DEFAULT_NVIDIA_MODEL)
 
-        run_case("NVIDIA dual endpoints: CV OCR + Integrate VLM, empty Gemini fallback", case_nvidia_dual_endpoints)
+        run_case(
+            "NVIDIA dual endpoints: CV OCR + Integrate VLM, empty Gemini fallback",
+            case_nvidia_dual_endpoints,
+        )
 
         def case_extra_providers() -> str:
             mock_reset()
@@ -1708,7 +2088,9 @@ def main() -> int:
             preset_by_slug = {str(p.get("slug")): p for p in d.get("providers", [])}
             for slug in ("openrouter", "groq", "mistral"):
                 assert slug in d.get("presets", {}), d.get("presets")
-                assert slug in preset_by_slug and preset_by_slug[slug].get("enabled") is False, preset_by_slug.get(slug)
+                assert slug in preset_by_slug and preset_by_slug[slug].get("enabled") is False, (
+                    preset_by_slug.get(slug)
+                )
             official = {
                 "openrouter": "https://openrouter.ai/api/v1",
                 "groq": "https://api.groq.com/openai/v1",
@@ -1720,7 +2102,10 @@ def main() -> int:
                     "groq": f"{MOCK_BASE}/groq/v1",
                     "mistral": f"{MOCK_BASE}/mistral/v1",
                 }.items():
-                    rr = admin.patch(f"/admin/api/providers/{slug}", json={"enabled": True, "base_url": mock_base})
+                    rr = admin.patch(
+                        f"/admin/api/providers/{slug}",
+                        json={"enabled": True, "base_url": mock_base},
+                    )
                     assert rr.status_code == 200, rr.text[:200]
                 or_key = admin_add_key(admin, "openrouter", "or-test", "sk-or-test-key-0000001")
                 gq_key = admin_add_key(admin, "groq", "gq-test", "gsk-test-key-00000001")
@@ -1731,19 +2116,36 @@ def main() -> int:
                 r = admin.get("/admin/api/models?refresh=1")
                 assert r.status_code == 200, r.text[:200]
                 d = r.json()
-                assert d["sources"]["openrouter"] == "api" and d["sources"]["groq"] == "api" and d["sources"]["mistral"] == "api", d["sources"]
+                assert (
+                    d["sources"]["openrouter"] == "api"
+                    and d["sources"]["groq"] == "api"
+                    and d["sources"]["mistral"] == "api"
+                ), d["sources"]
                 or_models = d["providers"].get("openrouter") or d.get("openrouter") or []
-                assert "google/gemma-4-31b-it:free" in or_models and "nvidia/nemotron-3.5-super-vl:free" in or_models, or_models
-                assert "openai/gpt-4o-mini" not in or_models and "deepseek/text-only" not in or_models, or_models
-                assert or_models.index("google/gemma-4-31b-it:free") < or_models.index("google/gemma-4-31b-it"), or_models
-                assert or_models.index("nvidia/nemotron-3.5-super-vl:free") < or_models.index("google/gemma-4-31b-it"), or_models
+                assert (
+                    "google/gemma-4-31b-it:free" in or_models
+                    and "nvidia/nemotron-3.5-super-vl:free" in or_models
+                ), or_models
+                assert (
+                    "openai/gpt-4o-mini" not in or_models and "deepseek/text-only" not in or_models
+                ), or_models
+                assert or_models.index("google/gemma-4-31b-it:free") < or_models.index(
+                    "google/gemma-4-31b-it"
+                ), or_models
+                assert or_models.index("nvidia/nemotron-3.5-super-vl:free") < or_models.index(
+                    "google/gemma-4-31b-it"
+                ), or_models
                 mi_models = d["providers"].get("mistral") or d.get("mistral") or []
-                assert "mistral-ocr-latest" in mi_models and "mistral-large-latest" in mi_models, mi_models
+                assert "mistral-ocr-latest" in mi_models and "mistral-large-latest" in mi_models, (
+                    mi_models
+                )
                 gq_models = d["providers"].get("groq") or d.get("groq") or []
                 assert "llama-3.2-11b-vision-preview" in gq_models, gq_models
 
                 # A colon-suffixed OpenRouter model is valid in the fallback chain.
-                rr = admin.patch("/admin/api/settings", json={"fallback_models": ["google/gemma-4-31b-it:free"]})
+                rr = admin.patch(
+                    "/admin/api/settings", json={"fallback_models": ["google/gemma-4-31b-it:free"]}
+                )
                 assert rr.status_code == 200, rr.text[:200]
 
                 # 1. Explicit OpenRouter free vision model -> /chat/completions.
@@ -1754,12 +2156,18 @@ def main() -> int:
                 r = post_json(client, tiny_png, engine="auto", model="google/gemma-4-31b-it:free")
                 assert r.status_code == 200, f"{r.status_code}: {r.text[:200]}"
                 d = r.json()
-                assert d["engine_used"] == "openrouter" and d["model_used"] == "google/gemma-4-31b-it:free", d
+                assert (
+                    d["engine_used"] == "openrouter"
+                    and d["model_used"] == "google/gemma-4-31b-it:free"
+                ), d
                 assert d["text"] == "openrouter mock output", d
                 with MOCK_LOCK:
                     recs = [x for x in MOCK["openai_records"] if x["provider"] == "openrouter"]
                 assert recs and recs[-1]["path"] == "/openrouter/v1/chat/completions", recs
-                assert recs[-1]["kind"] == "image" and recs[-1]["body_model"] == "google/gemma-4-31b-it:free", recs[-1]
+                assert (
+                    recs[-1]["kind"] == "image"
+                    and recs[-1]["body_model"] == "google/gemma-4-31b-it:free"
+                ), recs[-1]
 
                 # 2. Mistral dedicated OCR model -> /v1/ocr.
                 admin_clear_cache(admin)
@@ -1769,10 +2177,16 @@ def main() -> int:
                 r = post_json(client, tiny_png, engine="auto", model=DEFAULT_MISTRAL_OCR_MODEL)
                 assert r.status_code == 200, f"{r.status_code}: {r.text[:200]}"
                 d = r.json()
-                assert d["engine_used"] == "mistral" and d["model_used"] == DEFAULT_MISTRAL_OCR_MODEL, d
+                assert (
+                    d["engine_used"] == "mistral" and d["model_used"] == DEFAULT_MISTRAL_OCR_MODEL
+                ), d
                 assert d["text"] == "mistral markdown page", d
                 with MOCK_LOCK:
-                    recs = [x for x in MOCK["openai_records"] if x["provider"] == "mistral" and x["path"].endswith("/ocr")]
+                    recs = [
+                        x
+                        for x in MOCK["openai_records"]
+                        if x["provider"] == "mistral" and x["path"].endswith("/ocr")
+                    ]
                 assert recs and recs[-1]["path"] == "/mistral/v1/ocr", recs
                 assert recs[-1]["doc_type"] == "image_url", recs[-1]
                 assert recs[-1]["doc_url_prefix"].startswith("data:image/png;base64,"), recs[-1]
@@ -1785,15 +2199,20 @@ def main() -> int:
                 r = post_json(client, tiny_png, engine="auto", model="llama-3.2-11b-vision-preview")
                 assert r.status_code == 200, f"{r.status_code}: {r.text[:200]}"
                 d = r.json()
-                assert d["engine_used"] == "groq" and d["model_used"] == "llama-3.2-11b-vision-preview", d
+                assert (
+                    d["engine_used"] == "groq" and d["model_used"] == "llama-3.2-11b-vision-preview"
+                ), d
                 assert d["text"] == "groq mock output", d
                 with MOCK_LOCK:
                     recs = [x for x in MOCK["openai_records"] if x["provider"] == "groq"]
                 assert recs and recs[-1]["path"] == "/groq/v1/chat/completions", recs
-                assert recs[-1]["kind"] == "image" and recs[-1]["body_model"] == "llama-3.2-11b-vision-preview", recs[-1]
+                assert (
+                    recs[-1]["kind"] == "image"
+                    and recs[-1]["body_model"] == "llama-3.2-11b-vision-preview"
+                ), recs[-1]
 
                 # 4. Key live tests use each provider's authed /models catalog.
-                keys = admin_keys_by_id(admin)
+                admin_keys_by_id(admin)
                 with MOCK_LOCK:
                     before = (
                         MOCK["openrouter_model_list_calls"],
@@ -1803,23 +2222,30 @@ def main() -> int:
                 for kid in (or_key["id"], gq_key["id"], mi_key["id"]):
                     rr = admin.post(f"/admin/api/keys/{kid}/test")
                     assert rr.status_code == 200, rr.text[:200]
-                    assert rr.json().get("ok") is True and rr.json().get("status") == "healthy", rr.text[:200]
+                    assert rr.json().get("ok") is True and rr.json().get("status") == "healthy", (
+                        rr.text[:200]
+                    )
                 with MOCK_LOCK:
                     after = (
                         MOCK["openrouter_model_list_calls"],
                         MOCK["groq_model_list_calls"],
                         MOCK["mistral_model_list_calls"],
                     )
-                assert all(a > b for a, b in zip(after, before)), (before, after)
+                assert all(a > b for a, b in zip(after, before, strict=False)), (before, after)
                 return "OpenRouter/Groq/Mistral presets, catalogs, chat/OCR routing, colon models, and key tests OK"
             finally:
                 admin_delete_all_keys(admin)
                 for slug, base in official.items():
-                    admin.patch(f"/admin/api/providers/{slug}", json={"enabled": False, "base_url": base})
+                    admin.patch(
+                        f"/admin/api/providers/{slug}", json={"enabled": False, "base_url": base}
+                    )
                 restore_default_state(admin)
                 mock_reset()
 
-        run_case("Extra providers: OpenRouter/Groq/Mistral presets, chat + OCR routing", case_extra_providers)
+        run_case(
+            "Extra providers: OpenRouter/Groq/Mistral presets, chat + OCR routing",
+            case_extra_providers,
+        )
 
         def case_configurable_models_explicit_prompt() -> str:
             mock_reset()
@@ -1846,7 +2272,9 @@ def main() -> int:
                 r = post_multipart(client, large_png, engine="auto")
                 assert r.status_code == 200, f"{r.status_code}: {r.text[:200]}"
                 d = r.json()
-                assert d["model_used"] == "gemini-3.1-flash-lite" and d["engine_used"] == "gemini", d
+                assert (
+                    d["model_used"] == "gemini-3.1-flash-lite" and d["engine_used"] == "gemini"
+                ), d
                 assert d["routing"]["mode"] == "standard", d
                 assert d["routing"]["model_order"][0] == "gemini-3.1-flash-lite", d["routing"]
                 with MOCK_LOCK:
@@ -1859,7 +2287,9 @@ def main() -> int:
                     MOCK["gemini_records"] = []
                 r = post_multipart(client, tiny_png, engine="auto")
                 d = r.json()
-                assert d["model_used"] == "gemini-3.6-test-preview" and d["routing"]["mode"] == "light", d
+                assert (
+                    d["model_used"] == "gemini-3.6-test-preview" and d["routing"]["mode"] == "light"
+                ), d
                 # Explicit model bypasses routing, uses exactly requested model + system prompt + custom prompt + post_rules.
                 admin_clear_cache(admin)
                 with MOCK_LOCK:
@@ -1867,8 +2297,12 @@ def main() -> int:
                     MOCK["ocr_text"] = "explicit model text"
                 custom = "Return verbatim only."
                 r = post_json(
-                    client, tiny_png, engine="auto", model="gemma-4-31b-it",
-                    prompt=custom, post_rules={"uppercase": True},
+                    client,
+                    tiny_png,
+                    engine="auto",
+                    model="gemma-4-31b-it",
+                    prompt=custom,
+                    post_rules={"uppercase": True},
                 )
                 assert r.status_code == 200, f"{r.status_code}: {r.text[:200]}"
                 d = r.json()
@@ -1884,8 +2318,12 @@ def main() -> int:
                 with MOCK_LOCK:
                     MOCK["gemini_records"] = []
                     MOCK["ocr_text"] = "explicit other"
-                r = post_json(client, tiny_png, engine="auto", model="gemini-3.5-flash-lite", prompt="X")
-                assert r.status_code == 200 and r.json()["model_used"] == "gemini-3.5-flash-lite", r.text[:200]
+                r = post_json(
+                    client, tiny_png, engine="auto", model="gemini-3.5-flash-lite", prompt="X"
+                )
+                assert r.status_code == 200 and r.json()["model_used"] == "gemini-3.5-flash-lite", (
+                    r.text[:200]
+                )
                 # Primary chain can fall back to a selectable NVIDIA model.
                 admin_patch_settings(
                     admin,
@@ -1902,11 +2340,16 @@ def main() -> int:
                 r = post_multipart(client, large_png, engine="auto")
                 assert r.status_code == 200, f"{r.status_code}: {r.text[:200]}"
                 d = r.json()
-                assert d["engine_used"] == "nvidia" and d["model_used"] == "nvidia/test-vlm-live-edit", d
+                assert (
+                    d["engine_used"] == "nvidia" and d["model_used"] == "nvidia/test-vlm-live-edit"
+                ), d
                 with MOCK_LOCK:
                     nrecs = list(MOCK["nvidia_records"])
                 assert nrecs and nrecs[0]["path"] == "/v1/chat/completions", nrecs[:1]
-                assert nrecs[0]["model"] == "nvidia/test-vlm-live-edit" and nrecs[0]["body_model"] == "nvidia/test-vlm-live-edit", nrecs[:1]
+                assert (
+                    nrecs[0]["model"] == "nvidia/test-vlm-live-edit"
+                    and nrecs[0]["body_model"] == "nvidia/test-vlm-live-edit"
+                ), nrecs[:1]
                 return "primary/fallback/light model selectors live; explicit model exact + system/custom prompt + post_rules; NVIDIA in chain"
             finally:
                 mock_reset()
@@ -1922,15 +2365,27 @@ def main() -> int:
                 )
                 admin_clear_cache(admin)
 
-        run_case("Routing v3: configurable primary/light/fallback + explicit model honors all settings", case_configurable_models_explicit_prompt)
+        run_case(
+            "Routing v3: configurable primary/light/fallback + explicit model honors all settings",
+            case_configurable_models_explicit_prompt,
+        )
 
         def case_settings_validation() -> str:
             base = admin.get("/admin/api/settings").json()["settings"]
-            bad_models = ["gemini-../../evil", "../x", "", "bad model!", "nvidia/a/b", "unknown-noslash-model"]
+            bad_models = [
+                "gemini-../../evil",
+                "../x",
+                "",
+                "bad model!",
+                "nvidia/a/b",
+                "unknown-noslash-model",
+            ]
             for bad in bad_models:
                 rr = admin.patch("/admin/api/settings", json={"primary_model": bad})
                 assert rr.status_code == 400, f"primary_model={bad!r} -> {rr.status_code}"
-            rr = admin.patch("/admin/api/settings", json={"fallback_models": ["gemini-3.5-flash-lite", "../bad"]})
+            rr = admin.patch(
+                "/admin/api/settings", json={"fallback_models": ["gemini-3.5-flash-lite", "../bad"]}
+            )
             assert rr.status_code == 400, f"bad fallback list -> {rr.status_code}"
             rr = admin.patch("/admin/api/settings", json={"smart_routing": "yes"})
             assert rr.status_code == 400
@@ -1940,14 +2395,19 @@ def main() -> int:
             assert after == base, "invalid settings request mutated state"
             return f"rejected {len(bad_models)} invalid model ids, bad fallback list, non-bool, >8000 prompt; state unchanged"
 
-        run_case("Settings validation: rejects model path traversal/unknown ids and bad types", case_settings_validation)
+        run_case(
+            "Settings validation: rejects model path traversal/unknown ids and bad types",
+            case_settings_validation,
+        )
 
         def case_live_edit_small_crop() -> str:
             mock_reset()
-            state_reset_with_keys([
-                ("g-crop-1", "AIzaSyCropKey000000000000000000000001"),
-                ("g-crop-2", "AIzaSyCropKey000000000000000000000002"),
-            ])
+            state_reset_with_keys(
+                [
+                    ("g-crop-1", "AIzaSyCropKey000000000000000000000001"),
+                    ("g-crop-2", "AIzaSyCropKey000000000000000000000002"),
+                ]
+            )
             admin_patch_settings(admin, small_crop_max_pixels=10000)
             try:
                 admin_clear_cache(admin)
@@ -1971,13 +2431,19 @@ def main() -> int:
                 admin_patch_settings(admin, small_crop_max_pixels=250000)
             return "threshold 10000 -> gemini-3.5 first; restored 250000 -> gemma first (live)"
 
-        run_case("Admin settings: SMALL_CROP_MAX_PIXELS editable live without restart", case_live_edit_small_crop)
+        run_case(
+            "Admin settings: SMALL_CROP_MAX_PIXELS editable live without restart",
+            case_live_edit_small_crop,
+        )
 
         def case_all_cloud_fail_local() -> str:
             mock_reset()
-            state_reset_with_keys([
-                ("gem-allfail-2", "AIzaSyAllFail2GemKey000000000000000001"),
-            ], [("nv-allfail-2", "nvapi-AllFail2NvidiaKey00000000000001")])
+            state_reset_with_keys(
+                [
+                    ("gem-allfail-2", "AIzaSyAllFail2GemKey000000000000000001"),
+                ],
+                [("nv-allfail-2", "nvapi-AllFail2NvidiaKey00000000000001")],
+            )
             with MOCK_LOCK:
                 MOCK["gemini_default"] = "503"
                 MOCK["nvidia_default"] = "500"
@@ -1987,7 +2453,9 @@ def main() -> int:
             d = r.json()
             assert d["engine_used"] == "local" and d["model_used"] == "ppocr_v5_devanagari", d
             assert d["key_label"] == "local", d
-            assert "भारत सरकार" in d["text"] and "INVOICE" in d["text"] and "1500" in d["text"], d["text"]
+            assert "भारत सरकार" in d["text"] and "INVOICE" in d["text"] and "1500" in d["text"], d[
+                "text"
+            ]
             with MOCK_LOCK:
                 grecs = list(MOCK["gemini_records"])
                 nrecs = list(MOCK["nvidia_records"])
@@ -1996,15 +2464,23 @@ def main() -> int:
             assert h["onnx_threads"] == 1 and h["active_threads"] == 1
             assert "local" in h["loaded_engines"], h
             METRICS["fallback_local_latency_ms"] = d["latency_ms"]
-            return f"Gemini 503 + NVIDIA 500 -> local PP-OCRv5 200 in {d['latency_ms']} ms (1 thread)"
+            return (
+                f"Gemini 503 + NVIDIA 500 -> local PP-OCRv5 200 in {d['latency_ms']} ms (1 thread)"
+            )
 
-        run_case("Fallback: all cloud APIs fail -> 1-thread local PP-OCRv5 returns 200", case_all_cloud_fail_local)
+        run_case(
+            "Fallback: all cloud APIs fail -> 1-thread local PP-OCRv5 returns 200",
+            case_all_cloud_fail_local,
+        )
 
         def case_privacy_local_only() -> str:
             mock_reset()
-            state_reset_with_keys([
-                ("gem-privacy", "AIzaSyPrivacyGemKey00000000000000000001"),
-            ], [("nv-privacy", "nvapi-PrivacyNvidiaKey0000000000000001")])
+            state_reset_with_keys(
+                [
+                    ("gem-privacy", "AIzaSyPrivacyGemKey00000000000000000001"),
+                ],
+                [("nv-privacy", "nvapi-PrivacyNvidiaKey0000000000000001")],
+            )
             with MOCK_LOCK:
                 MOCK["gemini_records"] = []
                 MOCK["nvidia_records"] = []
@@ -2017,15 +2493,22 @@ def main() -> int:
                 total = len(MOCK["gemini_records"]) + len(MOCK["nvidia_records"])
             assert total == 0, f"cloud was called {total} times despite privacy=local_only"
             assert "भारत सरकार" in d["text"] and "INVOICE" in d["text"], d["text"]
-            return "privacy=local_only -> local only; zero cloud HTTP calls even with keys configured"
+            return (
+                "privacy=local_only -> local only; zero cloud HTTP calls even with keys configured"
+            )
 
-        run_case("Privacy: privacy=local_only bypasses cloud completely even with Gemini keys", case_privacy_local_only)
+        run_case(
+            "Privacy: privacy=local_only bypasses cloud completely even with Gemini keys",
+            case_privacy_local_only,
+        )
 
         def case_force_local_only_switch() -> str:
             mock_reset()
-            state_reset_with_keys([
-                ("gem-force", "AIzaSyForceLocalGemKey00000000000000001"),
-            ])
+            state_reset_with_keys(
+                [
+                    ("gem-force", "AIzaSyForceLocalGemKey00000000000000001"),
+                ]
+            )
             with MOCK_LOCK:
                 MOCK["gemini_records"] = []
                 MOCK["nvidia_records"] = []
@@ -2045,7 +2528,10 @@ def main() -> int:
             assert admin_health(admin)["force_local_only"] is False
             return "force_local_only kill switch -> auto served local, zero cloud calls; reset off"
 
-        run_case("Kill switch: force_local_only bypasses cloud for engine=auto", case_force_local_only_switch)
+        run_case(
+            "Kill switch: force_local_only bypasses cloud for engine=auto",
+            case_force_local_only_switch,
+        )
 
         def case_pause_public_ocr() -> str:
             mock_reset()
@@ -2077,29 +2563,66 @@ def main() -> int:
             with MOCK_LOCK:
                 MOCK["address_text"] = ADDRESS_RAW
             admin_clear_cache(admin)
-            rules = {"strip_special": True, "uppercase": True, "abbreviate_address": True, "max_chars": 100}
+            rules = {
+                "strip_special": True,
+                "uppercase": True,
+                "abbreviate_address": True,
+                "max_chars": 100,
+            }
             r = post_json(
-                client, make_text_png("ADDRESS RULES CASE", size=(700, 140)), engine="gemini",
-                prompt="Return the address verbatim. ADDRESS_TEST", post_rules=rules,
+                client,
+                make_text_png("ADDRESS RULES CASE", size=(700, 140)),
+                engine="gemini",
+                prompt="Return the address verbatim. ADDRESS_TEST",
+                post_rules=rules,
             )
             assert r.status_code == 200, f"{r.status_code}: {r.text[:300]}"
             d = r.json()
             text = d["text"]
             assert d["char_count"] == len(text), d
-            assert len(ADDRESS_RAW) > 100 and len(text) <= 100, f"raw={len(ADDRESS_RAW)} out={len(text)}"
+            assert len(ADDRESS_RAW) > 100 and len(text) <= 100, (
+                f"raw={len(ADDRESS_RAW)} out={len(text)}"
+            )
             assert text == text.upper(), f"not uppercase: {text!r}"
-            assert all((ch.isalnum() or ch.isspace()) for ch in text), f"special chars remain: {text!r}"
-            abbrev_hits = [a for a in ("BLDG", "APT", "FLR", "OPP", "NR", "NGR", "RD", "SEC", "COL", "DIST", "HSE") if a in text]
+            assert all((ch.isalnum() or ch.isspace()) for ch in text), (
+                f"special chars remain: {text!r}"
+            )
+            abbrev_hits = [
+                a
+                for a in (
+                    "BLDG",
+                    "APT",
+                    "FLR",
+                    "OPP",
+                    "NR",
+                    "NGR",
+                    "RD",
+                    "SEC",
+                    "COL",
+                    "DIST",
+                    "HSE",
+                )
+                if a in text
+            ]
             assert len(abbrev_hits) >= 3, f"not abbreviated enough: {text!r}"
             with MOCK_LOCK:
                 text_calls = [x for x in MOCK["gemini_records"] if x["kind"] == "text"]
-            assert len(text_calls) == 1, f"expected exactly 1 fast text-only trim call, got {len(text_calls)}"
+            assert len(text_calls) == 1, (
+                f"expected exactly 1 fast text-only trim call, got {len(text_calls)}"
+            )
             tp = text_calls[0]["prompt"]
-            assert "Current length is" in tp and "target maximum is 100 characters" in tp and "at most 100 characters" in tp, tp[:200]
+            assert (
+                "Current length is" in tp
+                and "target maximum is 100 characters" in tp
+                and "at most 100 characters" in tp
+            ), tp[:200]
             assert text_calls[0]["model"] == "gemini-3.5-flash-lite"
             return f"len {len(ADDRESS_RAW)} -> {len(text)}; abbrev={abbrev_hits[:5]}; 1 LLM trim call; text={text!r}"
 
-        run_case("post_rules: strip_special + uppercase + abbreviate_address + max_chars=100 on 135+ char address", case_post_rules_address)
+        run_case(
+            "post_rules: strip_special + uppercase + abbreviate_address + max_chars=100 on 135+ char address",
+            case_post_rules_address,
+        )
 
         def case_post_rules_hard_trim() -> str:
             mock_reset()
@@ -2108,22 +2631,35 @@ def main() -> int:
                 MOCK["address_text"] = ADDRESS_RAW
                 MOCK["trim_mode"] = "return_long"
             admin_clear_cache(admin)
-            rules = {"strip_special": True, "uppercase": True, "abbreviate_address": True, "max_chars": 100}
+            rules = {
+                "strip_special": True,
+                "uppercase": True,
+                "abbreviate_address": True,
+                "max_chars": 100,
+            }
             r = post_json(
-                client, make_text_png("ADDRESS HARD TRIM", size=(700, 140)), engine="gemini",
-                prompt="Return the address verbatim. ADDRESS_TEST", post_rules=rules,
+                client,
+                make_text_png("ADDRESS HARD TRIM", size=(700, 140)),
+                engine="gemini",
+                prompt="Return the address verbatim. ADDRESS_TEST",
+                post_rules=rules,
             )
             assert r.status_code == 200, f"{r.status_code}: {r.text[:300]}"
             d = r.json()
             text = d["text"]
             assert len(text) <= 100 and len(text) > 0, f"hard trim failed len={len(text)}"
-            assert text == text.upper() and all((ch.isalnum() or ch.isspace()) for ch in text), repr(text)
+            assert text == text.upper() and all((ch.isalnum() or ch.isspace()) for ch in text), (
+                repr(text)
+            )
             with MOCK_LOCK:
                 text_calls = [x for x in MOCK["gemini_records"] if x["kind"] == "text"]
             assert len(text_calls) == 1
             return f"overlong LLM trim output hard-trimmed cleanly to {len(text)} chars"
 
-        run_case("post_rules: hard word-boundary trim guarantees len(text) <= max_chars", case_post_rules_hard_trim)
+        run_case(
+            "post_rules: hard word-boundary trim guarantees len(text) <= max_chars",
+            case_post_rules_hard_trim,
+        )
 
         def case_post_rules_singleline() -> str:
             mock_reset()
@@ -2132,14 +2668,22 @@ def main() -> int:
                 MOCK["ocr_text"] = "Line one,  RAJ-123.\nLine two / 456!"
             admin_clear_cache(admin)
             rules = {"strip_special": True, "singleline": True, "uppercase": True}
-            r = post_json(client, make_text_png("SINGLELINE TEST", size=(700, 140)), engine="gemini", post_rules=rules)
+            r = post_json(
+                client,
+                make_text_png("SINGLELINE TEST", size=(700, 140)),
+                engine="gemini",
+                post_rules=rules,
+            )
             assert r.status_code == 200
             text = r.json()["text"]
             assert "\n" not in text and "  " not in text
             assert text == "LINE ONE RAJ123 LINE TWO 456", repr(text)
             return f"text={text!r}"
 
-        run_case("post_rules: strip_special + singleline + uppercase deterministic output", case_post_rules_singleline)
+        run_case(
+            "post_rules: strip_special + singleline + uppercase deterministic output",
+            case_post_rules_singleline,
+        )
 
         # ------------------------------------------------------------------
         # 6. Cache, telemetry privacy, concurrency
@@ -2187,16 +2731,25 @@ def main() -> int:
             r1 = post_json(client, img, engine="gemini", prompt="First prompt")
             assert r1.status_code == 200 and r1.json()["cached"] is False
             r2 = post_json(client, img, engine="gemini", prompt="Second prompt")
-            assert r2.status_code == 200 and r2.json()["cached"] is False, "different prompt must not share cache entry"
-            r3 = post_json(client, img, engine="gemini", prompt="Second prompt", post_rules={"uppercase": True})
-            assert r3.status_code == 200 and r3.json()["cached"] is False, "different post_rules must not share cache entry"
+            assert r2.status_code == 200 and r2.json()["cached"] is False, (
+                "different prompt must not share cache entry"
+            )
+            r3 = post_json(
+                client, img, engine="gemini", prompt="Second prompt", post_rules={"uppercase": True}
+            )
+            assert r3.status_code == 200 and r3.json()["cached"] is False, (
+                "different post_rules must not share cache entry"
+            )
             # Admin cache clear
             n = admin_clear_cache(admin)
             assert n >= 3, f"cleared={n}"
             assert admin_health(admin)["cache_count"] == 0
             return f"prompt/post_rules are part of cache key; admin clear removed {n} entries"
 
-        run_case("Cache: key includes prompt + post_rules; admin clear button empties cache", case_cache_key_sensitive)
+        run_case(
+            "Cache: key includes prompt + post_rules; admin clear button empties cache",
+            case_cache_key_sensitive,
+        )
 
         def case_cache_singleflight_not_needed() -> str:
             mock_reset()
@@ -2204,7 +2757,9 @@ def main() -> int:
             with MOCK_LOCK:
                 MOCK["ocr_text"] = "SECRET_OCR_MARKER_XYZ_98765"
             admin_clear_cache(admin)
-            r = post_json(client, make_text_png("PRIVACY DB TEST", size=(700, 140)), engine="gemini")
+            r = post_json(
+                client, make_text_png("PRIVACY DB TEST", size=(700, 140)), engine="gemini"
+            )
             assert r.status_code == 200 and r.json()["text"] == "SECRET_OCR_MARKER_XYZ_98765"
             db_bytes = (BASE_DIR / "router.db").read_bytes()
             assert b"SECRET_OCR_MARKER_XYZ_98765" not in db_bytes, "extracted text stored on disk"
@@ -2214,16 +2769,30 @@ def main() -> int:
             stats = ov.json()["stats_today"]
             assert stats, "no telemetry rows today"
             for row in stats:
-                for k in ("provider", "model_used", "requests", "cached_hits", "errors", "avg_latency_ms"):
+                for k in (
+                    "provider",
+                    "model_used",
+                    "requests",
+                    "cached_hits",
+                    "errors",
+                    "avg_latency_ms",
+                ):
                     assert k in row, f"stats row missing {k}"
             assert any(row["model_used"] == "gemini-3.5-flash-lite" for row in stats)
             return f"router.db has no OCR text; overview stats rows={len(stats)}"
 
-        run_case("Telemetry: daily counters stored, never raw images or extracted text", case_cache_singleflight_not_needed)
+        run_case(
+            "Telemetry: daily counters stored, never raw images or extracted text",
+            case_cache_singleflight_not_needed,
+        )
 
         def _concurrent_local_call(i: int) -> tuple[int, dict]:
             with httpx.Client(base_url=LOCAL, timeout=90.0, trust_env=False) as c:
-                r = post_multipart(c, make_text_png(f"CONCURRENT {i} 880{i}", size=(800, 160)), privacy="local_only")
+                r = post_multipart(
+                    c,
+                    make_text_png(f"CONCURRENT {i} 880{i}", size=(800, 160)),
+                    privacy="local_only",
+                )
                 return r.status_code, r.json() if r.status_code == 200 else {"raw": r.text[:200]}
 
         def case_concurrency() -> str:
@@ -2236,7 +2805,10 @@ def main() -> int:
                 assert d["engine_used"] == "local" and str(d["text"]).strip(), d
             return f"2 concurrent local OCR calls both 200: {[d['latency_ms'] for _, d in outs]} ms"
 
-        run_case("Concurrency: two simultaneous local OCR requests both succeed (semaphore)", case_concurrency)
+        run_case(
+            "Concurrency: two simultaneous local OCR requests both succeed (semaphore)",
+            case_concurrency,
+        )
 
         # ------------------------------------------------------------------
         # 7. Local RapidOCR PP-OCRv5 accuracy, 1-thread, RSS, idle unload
@@ -2249,7 +2821,9 @@ def main() -> int:
                     break
                 time.sleep(0.4)
             h_unloaded_before = admin_health(admin)
-            assert h_unloaded_before["loaded_engines"] == [], "local engine did not idle-unload within 12s (LOCAL_IDLE_UNLOAD_SEC=3 expected)"
+            assert h_unloaded_before["loaded_engines"] == [], (
+                "local engine did not idle-unload within 12s (LOCAL_IDLE_UNLOAD_SEC=3 expected)"
+            )
             rss_unloaded_before = float(h_unloaded_before["rss_mb"])
             admin_clear_cache(admin)
             r = post_multipart(client, bilingual_png, engine="local")
@@ -2276,20 +2850,27 @@ def main() -> int:
                 if h_after["loaded_engines"] == []:
                     break
                 time.sleep(0.4)
-            assert h_after["loaded_engines"] == [], f"local engine did not idle-unload; health={h_after}"
+            assert h_after["loaded_engines"] == [], (
+                f"local engine did not idle-unload; health={h_after}"
+            )
             rss_after = float(h_after["rss_mb"])
             METRICS["local_rss_unloaded_after_mb"] = rss_after
             log_text = (LOGS_DIR / "server.log").read_text(errors="replace")
             assert "Idle unload engine=local" in log_text, "idle unload log line missing"
             assert "malloc_trim=ok" in log_text, "malloc_trim log line missing"
             assert "threads=1" in log_text, "local engine threads=1 log missing"
-            assert rss_after < rss_loaded, f"RSS did not drop on unload: loaded={rss_loaded} after={rss_after}"
+            assert rss_after < rss_loaded, (
+                f"RSS did not drop on unload: loaded={rss_loaded} after={rss_after}"
+            )
             return (
                 f"v5 exact tokens OK; latency={d['latency_ms']}ms; RSS unloaded_before={rss_unloaded_before} -> "
                 f"loaded={rss_loaded} -> idle_unloaded={rss_after} MB; malloc_trim=ok"
             )
 
-        run_case("Local RapidOCR: PP-OCRv5 Hindi+English accuracy, ONNX_THREADS=1, idle unload + malloc_trim", case_local_accuracy_rss_idle)
+        run_case(
+            "Local RapidOCR: PP-OCRv5 Hindi+English accuracy, ONNX_THREADS=1, idle unload + malloc_trim",
+            case_local_accuracy_rss_idle,
+        )
 
         def case_local_english_engine() -> str:
             admin_clear_cache(admin)
@@ -2310,12 +2891,18 @@ def main() -> int:
                 if h_after["loaded_engines"] == []:
                     break
                 time.sleep(0.4)
-            assert h_after["loaded_engines"] == [], f"local_en did not idle-unload; health={h_after}"
+            assert h_after["loaded_engines"] == [], (
+                f"local_en did not idle-unload; health={h_after}"
+            )
             log_text = (LOGS_DIR / "server.log").read_text(errors="replace")
             assert "Idle unload engine=local_en" in log_text, "local_en idle unload log missing"
             METRICS["local_en_latency_ms"] = d["latency_ms"]
             return f"PP-OCRv5 English model ppocr_v5_en exact tokens in {d['latency_ms']} ms; 1 thread; idle unloaded"
-        run_case("Local RapidOCR English: ppocr_v5_en selected via model id, 1 thread, idle unload", case_local_english_engine)
+
+        run_case(
+            "Local RapidOCR English: ppocr_v5_en selected via model id, 1 thread, idle unload",
+            case_local_english_engine,
+        )
 
         # Clean state before live tunnel test (no mock keys; auto -> local)
         restore_default_state(admin)
@@ -2329,21 +2916,37 @@ def main() -> int:
             TUNNEL_URL = ensure_tunnel_url()
             r = wait_public_health(TUNNEL_URL, timeout=900.0)
             d = r.json()
-            assert d["status"] == "ok" and d["mode"] == "on_demand" and d.get("version") == "3.0.0", d
-            for k in ("onnx_threads", "rss_mb", "pause_public_ocr", "force_local_only", "today_stats"):
+            assert (
+                d["status"] == "ok" and d["mode"] == "on_demand" and d.get("version") == "3.0.0"
+            ), d
+            for k in (
+                "onnx_threads",
+                "rss_mb",
+                "pause_public_ocr",
+                "force_local_only",
+                "today_stats",
+            ):
                 assert k not in d, f"public tunnel /health leaked {k}"
             r_robots = httpx.get(f"{TUNNEL_URL}/robots.txt", timeout=30.0, trust_env=False)
             assert r_robots.status_code == 200 and "Disallow: /" in r_robots.text
             xrt = r_robots.headers.get("x-robots-tag", "").lower()
             assert "noindex" in xrt and "nofollow" in xrt, r_robots.headers
             r_admin = httpx.get(f"{TUNNEL_URL}/admin", timeout=30.0, trust_env=False)
-            assert r_admin.status_code == 200 and 'type="password"' in r_admin.text and "Sign in" in r_admin.text and 'id="login-btn"' in r_admin.text
+            assert (
+                r_admin.status_code == 200
+                and 'type="password"' in r_admin.text
+                and "Sign in" in r_admin.text
+                and 'id="login-btn"' in r_admin.text
+            )
             assert r_admin.headers.get("x-frame-options") == "DENY"
             assert r_admin.headers.get("x-content-type-options") == "nosniff"
             METRICS["tunnel_url"] = TUNNEL_URL
             return f"{TUNNEL_URL} public health/robots/admin OK"
 
-        run_case("Live tunnel: public GET /health, /robots.txt, /admin (login page)", case_tunnel_health_robots_admin)
+        run_case(
+            "Live tunnel: public GET /health, /robots.txt, /admin (login page)",
+            case_tunnel_health_robots_admin,
+        )
 
         def case_tunnel_sandbox_isolation() -> str:
             pid = int((BASE_DIR / "tunnel.pid").read_text().strip())
@@ -2351,50 +2954,84 @@ def main() -> int:
             child = sandbox_child_pid(pid)
             root = Path(f"/proc/{child}/root")
             proj = root / "home/aiuser/projects/ocr/tmp-ocr-router"
-            assert (root / "cloudflared").exists(), "cloudflared binary missing inside tunnel sandbox"
+            assert (root / "cloudflared").exists(), (
+                "cloudflared binary missing inside tunnel sandbox"
+            )
             assert not (proj / ".env").exists(), ".env is visible inside tunnel sandbox"
             assert not (proj / "router.db").exists(), "router.db is visible inside tunnel sandbox"
             assert not (root / "usr/bin/sh").exists(), "/usr/bin/sh visible inside tunnel sandbox"
             env_raw = Path(f"/proc/{pid}/environ").read_bytes().split(b"\x00")
             env_text = b"\n".join(env_raw)
-            for forbidden in (b"OCR_API_KEY", b"ADMIN_PASSWORD", b"SESSION_SECRET", b"GEMINI_API_KEYS"):
+            for forbidden in (
+                b"OCR_API_KEY",
+                b"ADMIN_PASSWORD",
+                b"SESSION_SECRET",
+                b"GEMINI_API_KEYS",
+            ):
                 assert forbidden not in env_text, f"tunnel env leaked {forbidden.decode()}"
             return f"tunnel sandbox child pid={child}: no project files, no secrets, no shell"
 
-        run_case("Isolation: Bubblewrap tunnel sandbox hides project, DB, secrets and shell", case_tunnel_sandbox_isolation)
+        run_case(
+            "Isolation: Bubblewrap tunnel sandbox hides project, DB, secrets and shell",
+            case_tunnel_sandbox_isolation,
+        )
 
         def case_tunnel_ocr() -> str:
             global TUNNEL_URL
             if not TUNNEL_URL:
                 TUNNEL_URL = ensure_tunnel_url()
             admin_clear_cache(admin)
-            ext = httpx.Client(base_url=TUNNEL_URL, timeout=90.0, follow_redirects=True, trust_env=False)
+            ext = httpx.Client(
+                base_url=TUNNEL_URL, timeout=90.0, follow_redirects=True, trust_env=False
+            )
             r = post_multipart(ext, bilingual_png, api_key=API_KEY, engine="auto")
             assert r.status_code == 200, f"public POST /ocr -> {r.status_code}: {r.text[:300]}"
             d = r.json()
-            assert d["ok"] is True and d["engine_used"] == "local" and d["model_used"] == "ppocr_v5_devanagari", d
-            assert "भारत सरकार" in d["text"] and "INVOICE" in d["text"] and "1500" in d["text"], d["text"]
+            assert (
+                d["ok"] is True
+                and d["engine_used"] == "local"
+                and d["model_used"] == "ppocr_v5_devanagari"
+            ), d
+            assert "भारत सरकार" in d["text"] and "INVOICE" in d["text"] and "1500" in d["text"], d[
+                "text"
+            ]
             assert d["cached"] is False and d["char_count"] == len(d["text"])
             METRICS["tunnel_ocr_latency_ms"] = d["latency_ms"]
             ext.close()
-            return f"public POST /ocr 200 in {d['latency_ms']} ms, engine_used=local, v5 text verified"
+            return (
+                f"public POST /ocr 200 in {d['latency_ms']} ms, engine_used=local, v5 text verified"
+            )
 
-        run_case("Live tunnel: external POST /ocr with X-API-Key returns 200 + PP-OCRv5 text", case_tunnel_ocr)
+        run_case(
+            "Live tunnel: external POST /ocr with X-API-Key returns 200 + PP-OCRv5 text",
+            case_tunnel_ocr,
+        )
 
         def case_no_tracebacks() -> str:
             log_text = (LOGS_DIR / "server.log").read_text(errors="replace")
-            assert "Traceback (most recent call last)" not in log_text, "server.log contains traceback"
-            error_lines = [ln for ln in log_text.splitlines() if re.search(r"\b(ERROR|CRITICAL)\b", ln)]
+            assert "Traceback (most recent call last)" not in log_text, (
+                "server.log contains traceback"
+            )
+            error_lines = [
+                ln for ln in log_text.splitlines() if re.search(r"\b(ERROR|CRITICAL)\b", ln)
+            ]
             assert not error_lines, f"server.log contains ERROR lines: {error_lines[:3]}"
             # Raw provider keys must never be written to server logs (httpx URL logging etc.)
-            assert "AIzaSy" not in log_text and "nvapi-" not in log_text, "raw API key leaked into server.log"
+            assert "AIzaSy" not in log_text and "nvapi-" not in log_text, (
+                "raw API key leaked into server.log"
+            )
             tlog_lines = (LOGS_DIR / "tunnel.log").read_text(errors="replace").splitlines()
             new_tlog = "\n".join(tlog_lines[TUNNEL_LOG_START_LINES:])
-            assert " ERR " not in new_tlog, f"tunnel.log logged new ERR lines: {[ln for ln in tlog_lines[TUNNEL_LOG_START_LINES:] if ' ERR ' in ln][:3]}"
+            assert " ERR " not in new_tlog, (
+                f"tunnel.log logged new ERR lines: {[ln for ln in tlog_lines[TUNNEL_LOG_START_LINES:] if ' ERR ' in ln][:3]}"
+            )
             lines = len(log_text.splitlines())
             return f"server.log {lines} lines, zero tracebacks/ERROR, no raw keys; tunnel.log zero new ERR"
 
-        run_case("Logs: zero tracebacks/errors in server.log and zero ERR in tunnel.log", case_no_tracebacks)
+        run_case(
+            "Logs: zero tracebacks/errors in server.log and zero ERR in tunnel.log",
+            case_no_tracebacks,
+        )
 
         # ------------------------------------------------------------------
         # 9. Cleanup test server, remove temporary test DB, restore production
@@ -2405,7 +3042,9 @@ def main() -> int:
         client.close()
         stop_server()
         try:
-            (LOGS_DIR / "server_test.log").write_text((LOGS_DIR / "server.log").read_text(errors="replace"), encoding="utf-8")
+            (LOGS_DIR / "server_test.log").write_text(
+                (LOGS_DIR / "server.log").read_text(errors="replace"), encoding="utf-8"
+            )
         except Exception:
             pass
         remove_test_db()
@@ -2413,7 +3052,9 @@ def main() -> int:
             launch_server(mock_mode=False)
             prod_ok = False
             prod_detail = ""
-            with httpx.Client(base_url=LOCAL, timeout=20.0, trust_env=False, headers=ADMIN_HEADERS) as c:
+            with httpx.Client(
+                base_url=LOCAL, timeout=20.0, trust_env=False, headers=ADMIN_HEADERS
+            ) as c:
                 r = c.get("/health")
                 if r.status_code == 200:
                     lr = c.post("/admin/api/login", json={"password": ADMIN_PASSWORD})
@@ -2421,20 +3062,33 @@ def main() -> int:
                     d = ov.json().get("health", {}) if ov.status_code == 200 else {}
                     keys = c.get("/admin/api/keys")
                     prod_ok = (
-                        r.status_code == 200 and lr.status_code == 200 and ov.status_code == 200 and
-                        d.get("status") == "ok" and d.get("onnx_threads") == 1 and
-                        d.get("loaded_engines") == [] and
-                        d.get("available_engines") == ["local", "local_en"] and
-                        d.get("cache_count") == 0 and d.get("pause_public_ocr") is False and
-                        d.get("force_local_only") is False and keys.status_code == 200 and
-                        keys.json().get("keys") == []
+                        r.status_code == 200
+                        and lr.status_code == 200
+                        and ov.status_code == 200
+                        and d.get("status") == "ok"
+                        and d.get("onnx_threads") == 1
+                        and d.get("loaded_engines") == []
+                        and d.get("available_engines") == ["local", "local_en"]
+                        and d.get("cache_count") == 0
+                        and d.get("pause_public_ocr") is False
+                        and d.get("force_local_only") is False
+                        and keys.status_code == 200
+                        and keys.json().get("keys") == []
                     )
                     prod_detail = f"pid={int((BASE_DIR / 'server.pid').read_text().strip())} clean DB, default settings, no keys, local on-demand"
                 else:
                     prod_detail = f"HTTP {r.status_code}"
-            record("Production restore: clean server running with official API bases + 900s idle unload", prod_ok, prod_detail)
+            record(
+                "Production restore: clean server running with official API bases + 900s idle unload",
+                prod_ok,
+                prod_detail,
+            )
         except Exception as exc:
-            record("Production restore: clean server running with official API bases + 900s idle unload", False, f"{type(exc).__name__}: {exc}")
+            record(
+                "Production restore: clean server running with official API bases + 900s idle unload",
+                False,
+                f"{type(exc).__name__}: {exc}",
+            )
     finally:
         try:
             mock_server.shutdown()
@@ -2456,7 +3110,9 @@ def main() -> int:
         "metrics": METRICS,
         "results": [{"name": n, "ok": ok, "detail": d} for n, ok, d in RESULTS],
     }
-    (LOGS_DIR / "test_summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
+    (LOGS_DIR / "test_summary.json").write_text(
+        json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
     print(f"\n=== {passed}/{total} PASS ===", flush=True)
     if passed != total:
         print("FAILED:", flush=True)
