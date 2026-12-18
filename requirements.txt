@@ -1,0 +1,15 @@
+# Direct runtime dependencies, pinned to the versions this deployment was
+# validated with (Python 3.12, Linux aarch64). Transitive deps resolve
+# automatically.
+fastapi==0.168.1
+uvicorn[standard]==0.58.0
+httpx==0.29.0
+python-multipart==0.0.34
+python-dotenv==1.2.4
+pydantic==2.14.4
+numpy==2.5.5
+onnxruntime==1.23.2
+rapidocr==3.10.1
+pillow==13.0.0
+opencv-python-headless==5.1.0.95
+requests==2.34.2

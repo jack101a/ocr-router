@@ -1,0 +1,22 @@
+# --- Secrets & local state (never commit) ---
+.env
+router.db
+router.db-journal
+*.pid
+.spool/
+logs/
+backups/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# --- Heavy runtime assets (rebuildable locally; see README.md) ---
+venv/
+bin/
+python/
+models/
+.uv-cache/

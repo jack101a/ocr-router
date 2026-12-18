@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="data:,">
+<title>OCR Router · Admin</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  color-scheme:light;
+  --bg:#ffffff;
+  --bg-subtle:#fafafa;
+  --surface:#ffffff;
+  --surface-2:#f4f4f5;
+  --border:#e4e4e7;
+  --border-strong:#d4d4d8;
+  --text:#09090b;
+  --text-muted:#71717a;
+  --text-subtle:#a1a1aa;
+  --primary:#18181b;
+  --primary-fg:#fafafa;
+  --green:#16a34a;
+  --green-bg:#f0fdf4;
+  --green-bd:#bbf7d0;
+  --amber:#d97706;
+  --amber-bg:#fffbeb;
+  --amber-bd:#fde68a;
+  --red:#dc2626;
+  --red-bg:#fef2f2;
+  --red-bd:#fecaca;
+  --radius:8px;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,sans-serif;
+}
+[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#09090b;
+  --bg-subtle:#0c0c0f;
+  --surface:#09090b;
+  --surface-2:#18181b;
+  --border:#27272a;
+  --border-strong:#3f3f46;
+  --text:#fafafa;
+  --text-muted:#a1a1aa;
+  --text-subtle:#71717a;
+  --primary:#fafafa;
+  --primary-fg:#09090b;
+  --green:#4ade80;
+  --green-bg:rgba(22,163,74,.14);
+  --green-bd:rgba(74,222,128,.28);
+  --amber:#fbbf24;
+  --amber-bg:rgba(217,119,6,.15);
+  --amber-bd:rgba(251,191,36,.28);
+  --red:#f87171;
+  --red-bg:rgba(220,38,38,.15);
+  --red-bd:rgba(248,113,113,.28);
+}
+@media (prefers-color-scheme: dark){
+  html:not([data-theme]){
+    color-scheme:dark;
+    --bg:#09090b;
+    --bg-subtle:#0c0c0f;
+    --surface:#09090b;
+    --surface-2:#18181b;
+    --border:#27272a;
+    --border-strong:#3f3f46;
+    --text:#fafafa;
+    --text-muted:#a1a1aa;
+    --text-subtle:#71717a;
+    --primary:#fafafa;
+    --primary-fg:#09090b;
+    --green:#4ade80;
+    --green-bg:rgba(22,163,74,.14);
+    --green-bd:rgba(74,222,128,.28);
+    --amber:#fbbf24;
+    --amber-bg:rgba(217,119,6,.15);
+    --amber-bd:rgba(251,191,36,.28);
+    --red:#f87171;
+    --red-bg:rgba(220,38,38,.15);
+    --red-bd:rgba(248,113,113,.28);
+  }
+}
+html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:none}
+button:disabled{opacity:.48;cursor:not-allowed}
+.hidden{display:none!important}
+
+/* Login View */
+.login-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:var(--bg-subtle)}
+.login-card{width:100%;max-width:360px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:24px;display:flex;flex-direction:column;gap:16px}
+.login-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.login-brand{display:flex;align-items:center;gap:10px}
+
+/* Layout Shell */
+.shell{display:flex;min-height:100vh;width:100%}
+.sidebar{width:236px;flex-shrink:0;border-right:1px solid var(--border);background:var(--bg-subtle);display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
+.sb-head{height:52px;padding:0 14px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--border)}
+.brand-mark{width:24px;height:24px;border-radius:6px;background:var(--primary);color:var(--primary-fg);display:grid;place-items:center;font-weight:700;font-size:12px;letter-spacing:-.04em;flex-shrink:0}
+.brand-title{font-weight:600;font-size:13.5px;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand-sub{font-size:11px;color:var(--text-muted);font-family:var(--mono)}
+.sb-cmd{margin:12px 12px 6px;padding:7px 10px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);color:var(--text-muted);display:flex;align-items:center;justify-content:space-between;font-size:12.5px;transition:border-color .15s}
+.sb-cmd:hover{border-color:var(--border-strong);color:var(--text)}
+.kbd{font-family:var(--mono);font-size:11px;padding:1px 5px;border-radius:4px;border:1px solid var(--border);background:var(--surface-2);color:var(--text-muted)}
+.sb-nav{padding:8px 10px;flex:1;display:flex;flex-direction:column;gap:2px}
+.nav-label{font-size:11px;font-weight:500;color:var(--text-subtle);padding:8px 8px 4px;text-transform:uppercase;letter-spacing:.05em}
+.nav-btn{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:6px;font-size:13.5px;font-weight:500;color:var(--text-muted);text-align:left;width:100%;transition:background .12s,color .12s}
+.nav-btn:hover{background:var(--surface-2);color:var(--text)}
+.nav-btn.active{background:var(--surface-2);color:var(--text);font-weight:600}
+.nav-btn svg{width:15px;height:15px;flex-shrink:0;opacity:.8}
+.nav-badge{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--text-muted);background:var(--bg);border:1px solid var(--border);padding:0 6px;border-radius:99px}
+.sb-foot{padding:12px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:8px}
+.status-row{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-muted)}
+.dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+.dot.green{background:var(--green)}
+.dot.amber{background:var(--amber)}
+.dot.red{background:var(--red)}
+
+/* Main Content */
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.topbar{height:52px;padding:0 20px;border-bottom:1px solid var(--border);background:var(--bg);display:flex;align-items:center;justify-content:space-between;gap:10px;position:sticky;top:0;z-index:20}
+.tb-left{display:flex;align-items:center;gap:8px;min-width:0}
+.menu-btn{display:none;width:32px;height:32px;border-radius:6px;border:1px solid var(--border);align-items:center;justify-content:center;flex-shrink:0}
+.crumb{display:flex;align-items:center;gap:6px;font-size:13.5px;min-width:0}
+.crumb-root{color:var(--text-muted);white-space:nowrap}
+.crumb-sep{color:var(--text-subtle)}
+.crumb-cur{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb-right{display:flex;align-items:center;gap:6px;flex-shrink:0}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 11px;border-radius:6px;font-size:12.5px;font-weight:500;border:1px solid var(--border);background:var(--surface);color:var(--text);white-space:nowrap;transition:background .12s,border-color .12s}
+.btn:hover:not(:disabled){background:var(--surface-2);border-color:var(--border-strong)}
+.btn-primary{background:var(--primary);color:var(--primary-fg);border-color:var(--primary)}
+.btn-primary:hover:not(:disabled){opacity:.9;background:var(--primary)}
+.btn-danger{color:var(--red);border-color:var(--red-bd);background:var(--red-bg)}
+.btn-icon{width:32px;padding:0}
+.btn-sm{height:27px;padding:0 9px;font-size:12px}
+
+.content{padding:20px;max-width:1080px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.pane{display:none;flex-direction:column;gap:16px}
+.pane.active{display:flex}
+
+/* Mode Ribbon */
+.mode-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg-subtle)}
+.mode-info{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:99px;font-size:11.5px;font-weight:500;border:1px solid var(--border);background:var(--surface);white-space:nowrap}
+.pill.green{color:var(--green);background:var(--green-bg);border-color:var(--green-bd)}
+.pill.amber{color:var(--amber);background:var(--amber-bg);border-color:var(--amber-bd)}
+.pill.red{color:var(--red);background:var(--red-bg);border-color:var(--red-bd)}
+.seg{display:inline-grid;grid-template-columns:repeat(3,1fr);padding:3px;border-radius:7px;background:var(--surface-2);border:1px solid var(--border);gap:2px}
+.seg button{padding:5px 10px;border-radius:5px;font-size:12px;font-weight:500;color:var(--text-muted);white-space:nowrap;transition:all .12s}
+.seg button.active{background:var(--bg);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+
+/* Cards & Grids */
+.kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.card{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);overflow:hidden}
+.card-p{padding:14px 16px}
+.kpi-label{font-size:12px;color:var(--text-muted);display:flex;align-items:center;justify-content:space-between}
+.kpi-val{font-size:24px;font-weight:700;letter-spacing:-.03em;margin-top:6px;font-variant-numeric:tabular-nums}
+.kpi-sub{font-size:11.5px;color:var(--text-muted);margin-top:4px;font-family:var(--mono)}
+.card-head{padding:12px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.card-title{font-size:13.5px;font-weight:600;letter-spacing:-.01em}
+.card-desc{font-size:12px;color:var(--text-muted);margin-top:2px}
+.two-col{display:grid;grid-template-columns:1.2fr .8fr;gap:14px}
+
+/* Host Telemetry Meters */
+.meter-list{display:flex;flex-direction:column;gap:12px}
+.meter-row{display:flex;flex-direction:column;gap:5px}
+.meter-top{display:flex;justify-content:space-between;gap:8px;font-size:12.5px}
+.meter-top span:last-child{font-family:var(--mono);font-size:12px;color:var(--text-muted);text-align:right}
+.meter-track{height:6px;border-radius:99px;background:var(--surface-2);overflow:hidden}
+.meter-fill{height:100%;border-radius:99px;background:var(--primary);transition:width .25s}
+
+/* Route Steps */
+.route-steps{display:flex;flex-direction:column}
+.route-step{display:flex;align-items:center;gap:12px;padding:11px 16px;border-bottom:1px solid var(--border)}
+.route-step:last-child{border-bottom:none}
+.step-idx{width:22px;height:22px;border-radius:5px;border:1px solid var(--border);background:var(--surface-2);display:grid;place-items:center;font-family:var(--mono);font-size:11px;font-weight:600;flex-shrink:0}
+.step-meta{min-width:0;flex:1}
+.step-role{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--text-muted)}
+.step-model{font-family:var(--mono);font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+
+/* Forms & Inputs */
+.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.field{display:flex;flex-direction:column;gap:5px}
+.field label{font-size:12px;font-weight:500;color:var(--text)}
+.field .hint{font-size:11.5px;color:var(--text-muted)}
+.provider-presets{display:flex;flex-wrap:wrap;gap:6px}
+.input,.select,.textarea{width:100%;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);padding:7px 10px;font-size:13px;outline:none;transition:border-color .15s}
+.input:focus,.select:focus,.textarea:focus{border-color:var(--text)}
+.select{height:34px;font-family:var(--mono);font-size:12.5px}
+.textarea{min-height:92px;resize:vertical;font-family:var(--mono);font-size:12px}
+
+.switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--border);border-radius:6px;background:var(--bg-subtle)}
+.switch{position:relative;width:36px;height:20px;border-radius:99px;background:var(--border-strong);flex-shrink:0;transition:background .15s}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--bg);transition:transform .15s}
+.switch.on{background:var(--primary)}
+.switch.on::after{transform:translateX(16px)}
+
+.chain-item{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg-subtle)}
+.chain-item .mono{font-family:var(--mono);font-size:12.5px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.meta-strip{font-size:11.5px;color:var(--text-muted);font-family:var(--mono);padding:10px 16px;border-top:1px solid var(--border);background:var(--bg-subtle);word-break:break-word}
+
+/* Model catalog & filtered pickers */
+.model-search{height:32px;padding:5px 9px;font-size:12px}
+.model-search::placeholder{color:var(--text-subtle)}
+.custom-model{font-size:11.5px;color:var(--text-muted)}
+.custom-model summary{cursor:pointer;user-select:none;width:fit-content}
+.custom-model summary:hover{color:var(--text)}
+.custom-model[open] summary{margin-bottom:6px}
+.custom-model-row{display:flex;gap:6px;align-items:center}
+.custom-model-row .input{height:30px;padding:4px 8px;font-size:12px}
+.custom-model-row .btn{flex-shrink:0}
+.fallback-tools{display:flex;flex-direction:column;gap:8px}
+.fallback-add-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.fallback-add-row .model-search{flex:1 1 170px;min-width:120px}
+.fallback-add-row .select{flex:2 1 260px;min-width:160px;height:32px}
+.fallback-add-row .btn{height:32px}
+.catalog-panel{padding:12px 16px;border-top:1px solid var(--border);background:var(--bg-subtle);display:flex;flex-direction:column;gap:10px;font-size:12px}
+.catalog-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px}
+.catalog-provider{border:1px solid var(--border);border-radius:6px;background:var(--bg);padding:10px 11px;display:flex;flex-direction:column;gap:6px}
+.catalog-provider.is-disabled{opacity:.72}
+.catalog-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.catalog-name{font-weight:600;font-size:12.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.catalog-detail{color:var(--text-muted);font-size:11.5px;line-height:1.4}
+.catalog-action{align-self:flex-start}
+.catalog-footer{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:var(--text-muted);font-size:11.5px;font-family:var(--mono)}
+
+/* One-time Token Reveal Box */
+.reveal-box{padding:12px 14px;border:1px solid var(--green-bd);background:var(--green-bg);border-radius:var(--radius);display:flex;flex-direction:column;gap:8px}
+.reveal-code{font-family:var(--mono);font-size:12px;padding:8px 10px;border-radius:6px;background:var(--bg);border:1px solid var(--border);overflow-x:auto;white-space:pre-wrap;word-break:break-all}
+
+/* Tables & Keys */
+.table-wrap{width:100%;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{text-align:left;font-weight:500;color:var(--text-muted);padding:9px 14px;border-bottom:1px solid var(--border);white-space:nowrap;font-size:11.5px}
+td{padding:10px 14px;border-bottom:1px solid var(--border);vertical-align:middle}
+tr:last-child td{border-bottom:none}
+.mono{font-family:var(--mono);font-size:12px}
+.num{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--mono)}
+
+.key-list{display:flex;flex-direction:column}
+.key-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.key-row:last-child{border-bottom:none}
+.key-main{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.key-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.key-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.empty-msg{padding:20px 16px;font-size:12.5px;color:var(--text-muted);text-align:center}
+
+/* Command Palette & Slide-Over Sheets */
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;display:none;align-items:flex-start;justify-content:center;padding:12vh 14px 14px;backdrop-filter:blur(2px)}
+.overlay.open{display:flex}
+.cmd-box{width:100%;max-width:480px;background:var(--bg);border:1px solid var(--border);border-radius:10px;overflow:hidden;box-shadow:0 16px 40px rgba(0,0,0,.22)}
+.cmd-input{width:100%;padding:12px 14px;border:none;border-bottom:1px solid var(--border);background:transparent;font-size:14px;outline:none}
+.cmd-list{max-height:300px;overflow-y:auto;padding:6px}
+.cmd-item{width:100%;display:flex;align-items:center;justify-content:space-between;padding:9px 10px;border-radius:6px;font-size:13px;text-align:left;color:var(--text)}
+.cmd-item:hover,.cmd-item.active{background:var(--surface-2)}
+.cmd-item small{color:var(--text-muted);font-family:var(--mono);font-size:11px}
+
+.drawer-bg{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:45;display:none}
+.drawer-bg.open{display:block}
+.sheet{position:fixed;top:0;right:0;bottom:0;width:min(400px,100vw);background:var(--bg);border-left:1px solid var(--border);z-index:55;transform:translateX(100%);visibility:hidden;transition:transform .2s ease,visibility .2s;display:flex;flex-direction:column}
+.sheet.open{transform:translateX(0);visibility:visible}
+.sheet-head{padding:14px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between}
+.sheet-body{padding:16px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:14px}
+.sheet-foot{padding:12px 16px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px}
+
+/* Toast */
+.toast{position:fixed;bottom:18px;right:18px;max-width:min(360px,calc(100vw - 32px));background:var(--primary);color:var(--primary-fg);padding:9px 14px;border-radius:7px;font-size:12.5px;font-weight:500;z-index:80;opacity:0;transform:translateY(8px);pointer-events:none;transition:all .18s;cursor:pointer}
+.toast.show{opacity:1;transform:translateY(0);pointer-events:auto}
+.toast.err{background:var(--red);color:#fff}
+.toast.warn{background:#b45309;color:#fff}
+
+@media(max-width:860px){
+  .sidebar{position:fixed;left:0;top:0;bottom:0;z-index:48;transform:translateX(-100%);visibility:hidden;transition:transform .2s ease,visibility .2s}
+  .sidebar.open{transform:translateX(0);visibility:visible}
+  .menu-btn{display:inline-flex}
+  .two-col{grid-template-columns:1fr}
+  .kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:700px){
+  #stats-table thead{display:none}
+  #stats-table,#stats-table tbody,#stats-table tr,#stats-table td{display:block;width:100%}
+  #stats-table tr{border-bottom:1px solid var(--border);padding:6px 0}
+  #stats-table tr:last-child{border-bottom:none}
+  #stats-table td{display:flex;align-items:baseline;justify-content:space-between;gap:12px;border:none;padding:4px 14px;text-align:right}
+  #stats-table td::before{content:attr(data-label);color:var(--text-muted);font-size:11.5px;font-weight:500;text-align:left;flex:none}
+  #stats-table td.empty-msg{display:block;text-align:center;padding:16px 14px}
+  #stats-table td.empty-msg::before{content:none}
+}
+@media(max-width:540px){
+  .topbar{padding:0 12px}
+  .content{padding:12px}
+  .hide-sm{display:none}
+  .form-grid{grid-template-columns:1fr}
+  .mode-bar{flex-direction:column;align-items:stretch}
+  .seg{width:100%}
+  .seg button{padding:6px 4px;font-size:11.5px}
+  .kpi-val{font-size:21px}
+  .btn{min-height:38px}
+  .btn-sm{min-height:32px}
+  .input,.select{min-height:40px}
+  .fallback-add-row{flex-direction:column;align-items:stretch}
+  .fallback-add-row .model-search,.fallback-add-row .select{flex:auto;width:100%}
+  .fallback-add-row .btn{width:100%}
+  .custom-model-row{align-items:stretch}
+  .custom-model-row .input{min-height:36px}
+  .catalog-grid{grid-template-columns:1fr}
+  .switch{width:40px;height:24px}
+  .switch::after{width:20px;height:20px}
+  .switch.on::after{transform:translateX(16px)}
+  .key-actions .btn{min-height:34px}
+}
+</style>
+</head>
+<body>
+
+<!-- Login View -->
+<section class="login-wrap" id="login-view">
+  <form class="login-card" id="login-form">
+    <div class="login-head">
+      <div class="login-brand">
+        <div class="brand-mark">OR</div>
+        <div>
+          <div class="brand-title">OCR Router</div>
+          <div class="brand-sub">admin console</div>
+        </div>
+      </div>
+      <button class="btn btn-sm btn-icon" id="login-theme-btn" type="button" title="Toggle theme" aria-label="Toggle light or dark theme">◐</button>
+    </div>
+    <div class="field">
+      <label for="password">Admin Password</label>
+      <input class="input" id="password" type="password" autocomplete="current-password" placeholder="Enter admin password" required>
+    </div>
+    <button class="btn btn-primary" id="login-btn" type="submit" style="width:100%;height:36px">Sign in</button>
+  </form>
+</section>
+
+<!-- Main App Shell -->
+<div class="drawer-bg" id="drawer-bg"></div>
+<div class="shell hidden" id="app-view">
+  <aside class="sidebar" id="sidebar" aria-label="Admin navigation">
+    <div class="sb-head">
+      <div class="brand-mark">OR</div>
+      <div style="min-width:0">
+        <div class="brand-title">OCR Router</div>
+        <div class="brand-sub">control-plane</div>
+      </div>
+    </div>
+    <button class="sb-cmd" id="open-cmd-sb" type="button" aria-haspopup="dialog" aria-controls="cmd-overlay">
+      <span>Quick command…</span>
+      <span class="kbd">⌘K</span>
+    </button>
+    <nav class="sb-nav" id="app-nav" aria-label="Workspace">
+      <div class="nav-label">Workspace</div>
+      <button class="nav-btn active" id="nav-overview" data-tab="overview" type="button" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+        Overview
+      </button>
+      <button class="nav-btn" id="nav-routing" data-tab="routing" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 6h6M6 9v5a4 4 0 0 0 4 4h5"/></svg>
+        Routing &amp; Models
+        <span class="nav-badge" id="nav-model-count">0</span>
+      </button>
+      <button class="nav-btn" id="nav-keys" data-tab="keys" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+        API Keys
+        <span class="nav-badge" id="nav-key-count">0</span>
+      </button>
+      <button class="nav-btn" id="nav-usage" data-tab="usage" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg>
+        Usage &amp; Latency
+      </button>
+    </nav>
+    <div class="sb-foot">
+      <div class="status-row">
+        <span class="dot green" id="sb-dot"></span>
+        <span id="sb-status-text">Checking…</span>
+      </div>
+      <div style="display:flex;gap:6px">
+        <button class="btn btn-sm" style="flex:1" id="clear-cache-btn" type="button">Purge RAM (<span id="sb-cache-cnt">0</span>)</button>
+        <button class="btn btn-sm btn-icon" id="theme-btn-sb" type="button" title="Toggle theme" aria-label="Toggle light or dark theme">◐</button>
+      </div>
+      <button class="btn btn-sm" id="logout-btn" type="button" style="width:100%">Sign out</button>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="tb-left">
+        <button class="menu-btn" id="menu-btn" type="button" aria-label="Open navigation menu" aria-expanded="false" aria-controls="sidebar">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <div class="crumb">
+          <span class="crumb-root hide-sm">OCR Router</span>
+          <span class="crumb-sep hide-sm">/</span>
+          <span class="crumb-cur" id="crumb-title">Overview</span>
+        </div>
+      </div>
+      <div class="tb-right">
+        <button class="btn btn-icon" id="open-cmd-top" type="button" title="Command palette (⌘K)" aria-label="Open command palette" aria-haspopup="dialog" aria-controls="cmd-overlay">⌘</button>
+        <button class="btn" id="refresh-all-btn" type="button">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+          <span class="hide-sm">Refresh</span>
+        </button>
+        <button class="btn btn-icon" id="theme-btn-top" type="button" title="Toggle theme" aria-label="Toggle light or dark theme">◐</button>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- Service Mode Bar -->
+      <div class="mode-bar">
+        <div class="mode-info">
+          <span class="pill" id="mode-pill">Loading…</span>
+          <span style="font-size:12.5px;color:var(--text-muted)" id="mode-desc"></span>
+        </div>
+        <div class="seg" id="mode-seg" role="group" aria-label="Service mode">
+          <button type="button" data-mode="live" aria-pressed="false">Cloud + Local</button>
+          <button type="button" data-mode="local" aria-pressed="false">Local Only</button>
+          <button type="button" data-mode="paused" aria-pressed="false">Paused</button>
+        </div>
+      </div>
+
+      <!-- OVERVIEW -->
+      <section class="pane active" id="p-overview">
+        <div class="kpi-grid">
+          <div class="card card-p">
+            <div class="kpi-label">Requests Today</div>
+            <div class="kpi-val" id="kpi-reqs">—</div>
+            <div class="kpi-sub" id="kpi-reqs-sub">—</div>
+          </div>
+          <div class="card card-p">
+            <div class="kpi-label">Cache Hit Rate</div>
+            <div class="kpi-val" id="kpi-cache">—</div>
+            <div class="kpi-sub" id="kpi-cache-sub">—</div>
+          </div>
+          <div class="card card-p">
+            <div class="kpi-label">Avg Latency</div>
+            <div class="kpi-val" id="kpi-lat">—</div>
+            <div class="kpi-sub" id="kpi-lat-sub">—</div>
+          </div>
+          <div class="card card-p">
+            <div class="kpi-label">Errors Today</div>
+            <div class="kpi-val" id="kpi-err">—</div>
+            <div class="kpi-sub" id="kpi-err-sub">—</div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Active Execution Chain</div>
+                <div class="card-desc">Live resolution order from server settings</div>
+              </div>
+              <button class="btn btn-sm" id="goto-routing-btn" type="button">Configure →</button>
+            </div>
+            <div class="route-steps" id="overview-chain"></div>
+            <div class="meta-strip" id="overview-updated">—</div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Host Runtime</div>
+                <div class="card-desc" id="host-uptime-desc">—</div>
+              </div>
+              <span class="pill" id="sandbox-pill">—</span>
+            </div>
+            <div class="card-p meter-list">
+              <div class="meter-row">
+                <div class="meter-top"><span>Memory (RSS)</span><span id="rss-val">—</span></div>
+                <div class="meter-track"><div class="meter-fill" id="rss-bar" style="width:0%"></div></div>
+              </div>
+              <div class="meter-row">
+                <div class="meter-top"><span>5-Minute Load</span><span id="load-val">—</span></div>
+                <div class="meter-track"><div class="meter-fill" id="load-bar" style="width:0%"></div></div>
+              </div>
+              <div class="meter-row">
+                <div class="meter-top"><span>RAM Cache Entries</span><span id="ram-val">—</span></div>
+                <div class="meter-track"><div class="meter-fill" id="ram-bar" style="width:0%"></div></div>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border)">
+                <span style="font-size:12px;color:var(--text-muted)">Local engines</span>
+                <div id="engine-badges" style="display:flex;gap:5px;flex-wrap:wrap"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ROUTING -->
+      <section class="pane" id="p-routing">
+        <div id="routing-fields" style="display:flex;flex-direction:column;gap:16px">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Dynamic Model Selection</div>
+                <div class="card-desc">Search live provider catalogs or enter any custom model ID</div>
+              </div>
+              <button class="btn btn-sm" id="refresh-models-btn" type="button">Refresh Provider Catalog</button>
+            </div>
+            <div class="card-p" style="display:flex;flex-direction:column;gap:14px">
+              <div class="form-grid">
+                <div class="field">
+                  <label for="primary-model">Primary Model</label>
+                  <input class="input model-search" id="primary-model-search" type="search" placeholder="Filter primary models…" aria-label="Filter primary models" autocomplete="off">
+                  <select class="select" id="primary-model" aria-label="Primary model"></select>
+                  <details class="custom-model">
+                    <summary>Use a custom model ID</summary>
+                    <div class="custom-model-row">
+                      <input class="input mono" id="primary-model-custom" placeholder="e.g. gemini-2.5-pro" aria-label="Custom primary model ID" autocomplete="off">
+                      <button class="btn btn-sm" id="primary-model-custom-btn" type="button">Use</button>
+                    </div>
+                  </details>
+                  <span class="hint">Default model for standard OCR requests</span>
+                </div>
+                <div class="field">
+                  <label for="light-model">Light / Fast Model</label>
+                  <input class="input model-search" id="light-model-search" type="search" placeholder="Filter light / fast models…" aria-label="Filter light models" autocomplete="off">
+                  <select class="select" id="light-model" aria-label="Light or fast model"></select>
+                  <details class="custom-model">
+                    <summary>Use a custom model ID</summary>
+                    <div class="custom-model-row">
+                      <input class="input mono" id="light-model-custom" placeholder="e.g. gemini-3.1-flash-lite" aria-label="Custom light model ID" autocomplete="off">
+                      <button class="btn btn-sm" id="light-model-custom-btn" type="button">Use</button>
+                    </div>
+                  </details>
+                  <span class="hint">Used for small crops when smart routing is active</span>
+                </div>
+                <div class="field">
+                  <label for="secondary-model">Dedicated Secondary Model</label>
+                  <input class="input model-search" id="secondary-model-search" type="search" placeholder="Filter secondary models…" aria-label="Filter secondary models" autocomplete="off">
+                  <select class="select" id="secondary-model" aria-label="Dedicated secondary model"></select>
+                  <details class="custom-model">
+                    <summary>Use a custom model ID</summary>
+                    <div class="custom-model-row">
+                      <input class="input mono" id="secondary-model-custom" placeholder="e.g. nvidia/nemotron-3.5-super-vl-120b-a12b" aria-label="Custom secondary model ID" autocomplete="off">
+                      <button class="btn btn-sm" id="secondary-model-custom-btn" type="button">Use</button>
+                    </div>
+                  </details>
+                  <span class="hint">Tried after primary and fallbacks when a dedicated second provider is configured</span>
+                </div>
+                <div class="field">
+                  <label for="small-crop-pixels">Small Crop Threshold (px²)</label>
+                  <input class="input mono" id="small-crop-pixels" type="number" min="0" step="1">
+                  <span class="hint">Images below this area route to the Light model</span>
+                </div>
+              </div>
+
+              <div class="switch-row">
+                <div>
+                  <div style="font-size:13px;font-weight:500">Smart Crop Routing</div>
+                  <div style="font-size:12px;color:var(--text-muted)">Send small crops to the Light model to reduce latency</div>
+                </div>
+                <button type="button" class="switch" id="smart-routing-toggle" aria-pressed="false" aria-label="Smart crop routing"></button>
+              </div>
+            </div>
+            <div class="catalog-panel" id="model-source" aria-live="polite">Loading model catalog…</div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Local Engines</div>
+                <div class="card-desc">Always available offline fallbacks</div>
+              </div>
+            </div>
+            <div class="card-p" style="display:flex;flex-direction:column;gap:8px">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+                <div>
+                  <div style="font-weight:600">PP-OCRv5 Devanagari (Hindi + English)</div>
+                  <div class="mono" style="font-size:12px;color:var(--text-muted)">engine: local · model: ppocr_v5_devanagari</div>
+                </div>
+                <span class="pill green">offline</span>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+                <div>
+                  <div style="font-weight:600">PP-OCRv5 English</div>
+                  <div class="mono" style="font-size:12px;color:var(--text-muted)">engine: local_en · model: ppocr_v5_en</div>
+                </div>
+                <span class="pill green">offline</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Ordered Fallback Chain</div>
+                <div class="card-desc">Tried in order if Primary fails or hits rate limits</div>
+              </div>
+            </div>
+            <div class="card-p fallback-tools">
+              <div class="fallback-add-row">
+                <input class="input model-search" id="fallback-search" type="search" placeholder="Filter fallback models…" aria-label="Filter fallback models" autocomplete="off">
+                <select class="select" id="add-fallback-select" aria-label="Choose a fallback model"></select>
+                <button class="btn btn-sm btn-primary" id="add-fallback-btn" type="button">+ Add</button>
+              </div>
+              <details class="custom-model">
+                <summary>Add a custom model ID</summary>
+                <div class="custom-model-row">
+                  <input class="input mono" id="fallback-custom-input" placeholder="e.g. nvidia/nemotron-3.5-super-vl-120b-a12b" aria-label="Custom fallback model ID" autocomplete="off">
+                  <button class="btn btn-sm" id="fallback-custom-btn" type="button">Add to chain</button>
+                </div>
+              </details>
+            </div>
+            <div class="card-p" id="fallback-list" style="display:flex;flex-direction:column;gap:8px"></div>
+            <div class="meta-strip" id="local-models">Local engines: —</div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">System Prompt</div>
+                <div class="card-desc">Applied to cloud OCR calls (leave blank for server default)</div>
+              </div>
+              <button class="btn btn-sm btn-primary" id="save-settings-btn" type="button" disabled>Save Routing</button>
+            </div>
+            <div class="card-p">
+              <textarea class="textarea" id="system-prompt" placeholder="Optional custom system prompt…"></textarea>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- KEYS -->
+      <section class="pane" id="p-keys">
+        <div class="reveal-box hidden" id="new-user-key-box">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <strong style="font-size:13px;color:var(--green)">New client API key (shown once)</strong>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-sm btn-primary" id="copy-user-key-btn" type="button">Copy key</button>
+              <button class="btn btn-sm" id="dismiss-user-key-btn" type="button">Dismiss</button>
+            </div>
+          </div>
+          <pre class="reveal-code" id="new-user-key-pre"></pre>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">Providers</div>
+              <div class="card-desc">Cloud APIs available to the router (Gemini or OpenAI-compatible)</div>
+            </div>
+            <button class="btn btn-sm btn-primary" id="open-new-provider-sheet" type="button">+ Add Provider</button>
+          </div>
+          <div class="key-list" id="providers-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">Provider API Keys</div>
+              <div class="card-desc">Rotated upstream keys with health checks &amp; cooldown reset</div>
+            </div>
+            <button class="btn btn-sm btn-primary" id="open-provider-sheet" type="button">+ Add Provider Key</button>
+          </div>
+          <div class="key-list" id="provider-keys-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">Client Access Keys</div>
+              <div class="card-desc">Bearer tokens for apps calling your /ocr endpoint</div>
+            </div>
+            <button class="btn btn-sm" id="open-user-sheet" type="button">+ Issue Client Key</button>
+          </div>
+          <div class="key-list" id="user-keys-list"></div>
+        </div>
+      </section>
+
+      <!-- USAGE -->
+      <section class="pane" id="p-usage">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">Model Breakdown (Today)</div>
+              <div class="card-desc">Live counters grouped by provider and resolved model</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table id="stats-table" aria-label="Model breakdown for today">
+              <thead>
+                <tr>
+                  <th>Provider</th>
+                  <th>Model</th>
+                  <th class="num">Requests</th>
+                  <th class="num">Cached</th>
+                  <th class="num">Errors</th>
+                  <th class="num">Avg Latency</th>
+                </tr>
+              </thead>
+              <tbody id="stats-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- Command Palette (⌘K) -->
+<div class="overlay" id="cmd-overlay" role="dialog" aria-modal="true" aria-label="Command palette">
+  <div class="cmd-box" role="document">
+    <input class="cmd-input" id="cmd-input" placeholder="Type a command or jump to tab…" autocomplete="off" aria-label="Search commands">
+    <div class="cmd-list" id="cmd-list"></div>
+  </div>
+</div>
+
+<!-- Slide-Over Sheet: Add Provider Key -->
+<div class="sheet" id="provider-sheet" role="dialog" aria-modal="true" aria-labelledby="provider-sheet-title" aria-hidden="true">
+  <div class="sheet-head">
+    <div class="card-title" id="provider-sheet-title">Add Provider Key</div>
+    <button class="btn btn-sm btn-icon" data-close-sheet type="button" aria-label="Close add provider key sheet">✕</button>
+  </div>
+  <div class="sheet-body">
+    <div class="field">
+      <label for="new-provider">Provider</label>
+      <select class="select" id="new-provider" aria-describedby="provider-hint"></select>
+      <span class="hint" id="provider-hint">Only enabled providers are shown.</span>
+    </div>
+    <div class="field">
+      <label for="new-provider-label">Label</label>
+      <input class="input" id="new-provider-label" placeholder="e.g. prod-pool-01" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="new-provider-key">API Key</label>
+      <input class="input mono" id="new-provider-key" type="password" placeholder="Paste provider API key" autocomplete="off">
+    </div>
+  </div>
+  <div class="sheet-foot">
+    <button class="btn" data-close-sheet type="button">Cancel</button>
+    <button class="btn btn-primary" id="add-provider-key-btn" type="button">Save Key</button>
+  </div>
+</div>
+
+<!-- Slide-Over Sheet: Add Provider -->
+<div class="sheet" id="new-provider-sheet" role="dialog" aria-modal="true" aria-labelledby="new-provider-sheet-title" aria-hidden="true">
+  <div class="sheet-head">
+    <div class="card-title" id="new-provider-sheet-title">Add Provider</div>
+    <button class="btn btn-sm btn-icon" data-close-sheet type="button" aria-label="Close add provider sheet">✕</button>
+  </div>
+  <div class="sheet-body">
+    <div class="field">
+      <label>Quick Presets</label>
+      <div class="provider-presets" id="new-provider-presets"></div>
+      <span class="hint" id="new-provider-preset-hint">Choose a preset to fill slug, kind, and base URL.</span>
+    </div>
+    <div class="field">
+      <label for="new-provider-slug">Provider Slug</label>
+      <input class="input mono" id="new-provider-slug" placeholder="e.g. openrouter" autocomplete="off">
+      <span class="hint">Lowercase letters, numbers, hyphen, and underscore only.</span>
+    </div>
+    <div class="field">
+      <label for="new-provider-kind">API Kind</label>
+      <select class="select" id="new-provider-kind">
+        <option value="openai">OpenAI-compatible</option>
+        <option value="gemini">Gemini native</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="new-provider-base-url">Base URL</label>
+      <input class="input mono" id="new-provider-base-url" placeholder="e.g. https://openrouter.ai/api/v1" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="new-provider-first-label">First Key Label (optional)</label>
+      <input class="input" id="new-provider-first-label" placeholder="e.g. openrouter-main" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="new-provider-first-key">First API Key (optional)</label>
+      <input class="input mono" id="new-provider-first-key" type="password" placeholder="Leave blank to add keys later" autocomplete="off">
+    </div>
+  </div>
+  <div class="sheet-foot">
+    <button class="btn" data-close-sheet type="button">Cancel</button>
+    <button class="btn btn-primary" id="add-provider-btn" type="button">Create Provider</button>
+  </div>
+</div>
+
+<!-- Slide-Over Sheet: Issue Client Key -->
+<div class="sheet" id="user-sheet" role="dialog" aria-modal="true" aria-labelledby="user-sheet-title" aria-hidden="true">
+  <div class="sheet-head">
+    <div class="card-title" id="user-sheet-title">Issue Client Key</div>
+    <button class="btn btn-sm btn-icon" data-close-sheet type="button" aria-label="Close issue client key sheet">✕</button>
+  </div>
+  <div class="sheet-body">
+    <div class="field">
+      <label for="new-user-label">Client Label</label>
+      <input class="input" id="new-user-label" placeholder="e.g. mobile-scanner-app" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="new-user-key">Custom Key (optional)</label>
+      <input class="input mono" id="new-user-key" type="password" placeholder="Leave blank to auto-generate" autocomplete="off">
+    </div>
+  </div>
+  <div class="sheet-foot">
+    <button class="btn" data-close-sheet type="button">Cancel</button>
+    <button class="btn btn-primary" id="add-user-key-btn" type="button">Create Key</button>
+  </div>
+</div>
+
+<div class="toast" id="message" role="status" aria-live="polite"></div>
+<script src="/admin/app.js" defer></script>
+</body>
+</html>

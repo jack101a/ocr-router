@@ -1,0 +1,9 @@
+# Standardization baseline: ruff format + conservative lint rules.
+# Run via the bundled uv:  bin/uv tool run ruff format . && bin/uv tool run ruff check .
+line-length = 100
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+# The formatter owns line width; long strings/comments are left untouched.
+ignore = ["E501"]
