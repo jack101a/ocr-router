@@ -5,7 +5,7 @@ httpx==0.29.0
 python-multipart==0.0.34
 python-dotenv==1.2.4
 pydantic==2.14.4
-numpy==2.5.5
+numpy==2.4.6
 pillow==13.0.0
 requests==2.34.2
 # Recommended: encrypts stored provider API keys at rest (enc:v1:)
