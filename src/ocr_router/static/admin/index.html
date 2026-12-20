@@ -781,6 +781,25 @@ tr:last-child td{border-bottom:none}
       </section>
     </main>
   </div>
+
+  <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile navigation">
+    <button class="mnav-btn active" id="mnav-overview" data-tab="overview" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+      <span>Overview</span>
+    </button>
+    <button class="mnav-btn" id="mnav-routing" data-tab="routing" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 6h6M6 9v5a4 4 0 0 0 4 4h5"/></svg>
+      <span>Routing</span>
+    </button>
+    <button class="mnav-btn" id="mnav-keys" data-tab="keys" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+      <span>Keys</span>
+    </button>
+    <button class="mnav-btn" id="mnav-usage" data-tab="usage" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg>
+      <span>Usage</span>
+    </button>
+  </nav>
 </div>
 
 <!-- Command Palette (⌘K) -->
@@ -882,25 +901,6 @@ tr:last-child td{border-bottom:none}
     <button class="btn btn-primary" id="add-user-key-btn" type="button">Create Key</button>
   </div>
 </div>
-
-<nav class="mobile-nav" id="mobile-nav" aria-label="Mobile navigation">
-  <button class="mnav-btn active" id="mnav-overview" data-tab="overview" type="button">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
-    <span>Overview</span>
-  </button>
-  <button class="mnav-btn" id="mnav-routing" data-tab="routing" type="button">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 6h6M6 9v5a4 4 0 0 0 4 4h5"/></svg>
-    <span>Routing</span>
-  </button>
-  <button class="mnav-btn" id="mnav-keys" data-tab="keys" type="button">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
-    <span>Keys</span>
-  </button>
-  <button class="mnav-btn" id="mnav-usage" data-tab="usage" type="button">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg>
-    <span>Usage</span>
-  </button>
-</nav>
 
 <div class="toast" id="message" role="status" aria-live="polite"></div>
 <script src="/admin/app.js" defer></script>
