@@ -75,3 +75,23 @@ curl http://127.0.0.1:8787/health
 PYTHONPATH=src venv/bin/python -m unittest tests/test_engine_registry.py
 ruff check .
 ```
+
+## Docker & Permanent Cloudflare Tunnel
+
+Indra OCR weights are **baked directly into the Docker image** (`/opt/hf-cache`) so cold starts are instant and pulling a newer image refreshes models cleanly (no named-volume shadowing). Persistent state (`router.db`) lives in the `ocr_data` named volume, and temporary uploads (`.spool/`) use a capped `tmpfs`.
+
+```bash
+# Build & run (no host ports exposed by default)
+cp .env.example .env   # fill in secrets
+docker compose up -d --build
+
+# Enable permanent Cloudflare Named Tunnel sidecar
+# Add CLOUDFLARE_TUNNEL_TOKEN=... to .env, pointing hostname -> http://ocr-router:8787
+docker compose --profile tunnel up -d
+```
+
+- **Weekly auto-updated images:** `.github/workflows/docker.yml` rebuilds and publishes `ghcr.io/jack101a/ocr-router:latest` every Sunday (`02:00 UTC` / `07:30 IST`). Update on your VPS with:
+  ```bash
+  docker compose pull && docker compose up -d
+  ```
+- **Optional PP-OCRv5 fallback:** Mount your local `models/` folder read-only in `docker-compose.yml` (`./models:/app/models:ro`).

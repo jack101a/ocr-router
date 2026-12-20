@@ -46,14 +46,15 @@ for _thread_env in (
 BASE_DIR = Path(__file__).resolve().parents[2]
 PKG_DIR = Path(__file__).resolve().parent
 STATIC_ADMIN_DIR = PKG_DIR / "static" / "admin"
-MODELS_DIR = BASE_DIR / "models"
-SPOOL_DIR = BASE_DIR / ".spool"
+MODELS_DIR = Path(os.environ.get("OCR_MODELS_DIR") or (BASE_DIR / "models"))
+SPOOL_DIR = Path(os.environ.get("OCR_SPOOL_DIR") or (BASE_DIR / ".spool"))
 SPOOL_DIR.mkdir(parents=True, exist_ok=True)
 # Never let multipart spooling touch /tmp or any path outside our folder.
 tempfile.tempdir = str(SPOOL_DIR)
 
 ENV_FILE = BASE_DIR / ".env"
-DB_PATH = BASE_DIR / "router.db"
+DB_PATH = Path(os.environ.get("OCR_DB_PATH") or (BASE_DIR / "router.db"))
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_IMAGE_SIDE = 2200
 CACHE_TTL_SEC = 300
@@ -4948,7 +4949,9 @@ async def admin_cache_clear(request: Request) -> dict[str, Any]:
 def main() -> None:
     import uvicorn
 
-    uvicorn.run(app, host="127.0.0.1", port=8787, log_level="info")
+    host = (os.environ.get("OCR_HOST") or "127.0.0.1").strip()
+    port = _int_env("OCR_PORT", 8787)
+    uvicorn.run(app, host=host, port=port, log_level="info")
 
 
 if __name__ == "__main__":

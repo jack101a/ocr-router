@@ -1,0 +1,74 @@
+services:
+  ocr-router:
+    image: ghcr.io/jack101a/ocr-router:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ocr-router
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      OCR_HOST: "0.0.0.0"
+      OCR_PORT: "8787"
+      OCR_DB_PATH: /app/data/router.db
+      OCR_SPOOL_DIR: /app/.spool
+      OCR_MODELS_DIR: /app/models
+      HF_HOME: /opt/hf-cache
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      NUMEXPR_NUM_THREADS: "1"
+      ORT_INTRA_OP_NUM_THREADS: "1"
+      ORT_INTER_OP_NUM_THREADS: "1"
+    volumes:
+      # Persistent state ONLY (SQLite DB + encrypted keys + settings + stats).
+      # Intentionally NO named volume on /opt/hf-cache so image updates refresh
+      # baked-in Indra OCR models cleanly without shadowing.
+      - ocr_data:/app/data
+      # Optional: mount host PP-OCRv5 ONNX files if using lazy Paddle fallback:
+      # - ./models:/app/models:ro
+    tmpfs:
+      - /app/.spool:rw,noexec,nosuid,size=192m
+      - /tmp:rw,noexec,nosuid,size=64m
+    # No public host port exposed. Uncomment ONLY for local debugging:
+    # ports:
+    #   - "127.0.0.1:8787:8787"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cpus: "1.0"
+    mem_limit: "1152m"
+    memswap_limit: "1536m"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: ocr-cloudflared
+    restart: unless-stopped
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      ocr-router:
+        condition: service_healthy
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cpus: "0.5"
+    mem_limit: "128m"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  ocr_data:
