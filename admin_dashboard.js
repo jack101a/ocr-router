@@ -728,6 +728,9 @@ function readRoutingForm() {
   return {
     system_prompt: $("system-prompt").value,
     smart_routing: state.smartRouting,
+    local_en_enabled: state.localEnEnabled,
+    local_hi_enabled: state.localHiEnabled,
+    default_local_lang: $("default-local-lang").value || "en",
     primary_model: $("primary-model").value,
     light_model: $("light-model").value,
     fallback_models: state.fallbacks.slice(),
@@ -898,6 +901,16 @@ function fillRoutingForm(s) {
   state.smartRouting = !!s.smart_routing;
   $("smart-routing-toggle").classList.toggle("on", state.smartRouting);
   $("smart-routing-toggle").setAttribute("aria-pressed", String(state.smartRouting));
+
+  state.localEnEnabled = s.local_en_enabled !== false;
+  $("local-en-toggle").classList.toggle("on", state.localEnEnabled);
+  $("local-en-toggle").setAttribute("aria-pressed", String(state.localEnEnabled));
+
+  state.localHiEnabled = s.local_hi_enabled !== false;
+  $("local-hi-toggle").classList.toggle("on", state.localHiEnabled);
+  $("local-hi-toggle").setAttribute("aria-pressed", String(state.localHiEnabled));
+
+  $("default-local-lang").value = s.default_local_lang === "hi" ? "hi" : "en";
 
   $("small-crop-pixels").value = s.small_crop_max_pixels ?? "";
   $("system-prompt").value = s.system_prompt || "";
@@ -1416,6 +1429,22 @@ document.addEventListener("DOMContentLoaded", () => {
     $("smart-routing-toggle").setAttribute("aria-pressed", String(state.smartRouting));
     setDirtyRouting(true);
   });
+
+  $("local-en-toggle").addEventListener("click", () => {
+    state.localEnEnabled = !state.localEnEnabled;
+    $("local-en-toggle").classList.toggle("on", state.localEnEnabled);
+    $("local-en-toggle").setAttribute("aria-pressed", String(state.localEnEnabled));
+    setDirtyRouting(true);
+  });
+
+  $("local-hi-toggle").addEventListener("click", () => {
+    state.localHiEnabled = !state.localHiEnabled;
+    $("local-hi-toggle").classList.toggle("on", state.localHiEnabled);
+    $("local-hi-toggle").setAttribute("aria-pressed", String(state.localHiEnabled));
+    setDirtyRouting(true);
+  });
+
+  $("default-local-lang").addEventListener("change", () => setDirtyRouting(true));
 
   const addFallbackModel = (modelId) => {
     if (!modelId) return false;

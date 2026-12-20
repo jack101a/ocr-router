@@ -558,6 +558,31 @@ tr:last-child td{border-bottom:none}
                 </div>
                 <button type="button" class="switch" id="smart-routing-toggle" aria-pressed="false" aria-label="Smart crop routing"></button>
               </div>
+
+              <div class="field" style="margin-top:10px">
+                <label for="default-local-lang">Default Local Fallback Language</label>
+                <select class="select" id="default-local-lang" aria-label="Default local fallback language">
+                  <option value="en">English (ppocr_v5_en — higher English accuracy, lower RAM)</option>
+                  <option value="hi">Hindi + English (ppocr_v5_devanagari)</option>
+                </select>
+                <span class="hint">Used for auto fallback when language=auto. Explicit language=hi / engine=local loads Hindi on-demand.</span>
+              </div>
+
+              <div class="switch-row">
+                <div>
+                  <div style="font-size:13px;font-weight:500">Enable Local English (ppocr_v5_en)</div>
+                  <div style="font-size:12px;color:var(--text-muted)">Allow English-only offline PaddleOCR v5</div>
+                </div>
+                <button type="button" class="switch" id="local-en-toggle" aria-pressed="true" aria-label="Enable local English"></button>
+              </div>
+
+              <div class="switch-row">
+                <div>
+                  <div style="font-size:13px;font-weight:500">Enable Local Hindi (ppocr_v5_devanagari)</div>
+                  <div style="font-size:12px;color:var(--text-muted)">Load Devanagari + English model on-demand (unloading frees RAM when disabled)</div>
+                </div>
+                <button type="button" class="switch" id="local-hi-toggle" aria-pressed="true" aria-label="Enable local Hindi"></button>
+              </div>
             </div>
             <div class="catalog-panel" id="model-source" aria-live="polite">Loading model catalog…</div>
           </div>

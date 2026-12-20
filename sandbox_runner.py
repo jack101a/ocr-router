@@ -197,7 +197,7 @@ def run_server() -> None:
     for required_dir in ("python", "venv", "models"):
         if not (BASE_DIR / required_dir).is_dir():
             _die(f"required runtime directory missing: {BASE_DIR / required_dir}")
-    for required_file in ("ocr_router_server.py", "admin_dashboard.html", "admin_dashboard.js"):
+    for required_file in ("ocr_router_server.py", "security_utils.py", "triage.py", "spatial.py", "admin_dashboard.html", "admin_dashboard.js"):
         if not (BASE_DIR / required_file).is_file():
             _die(f"required runtime file missing: {BASE_DIR / required_file}")
 
@@ -212,7 +212,7 @@ def run_server() -> None:
     for sub in ("python", "venv", "models"):
         src = str(BASE_DIR / sub)
         args.extend(["--ro-bind", src, src])
-    for filename in ("ocr_router_server.py", "admin_dashboard.html", "admin_dashboard.js"):
+    for filename in ("ocr_router_server.py", "security_utils.py", "triage.py", "spatial.py", "admin_dashboard.html", "admin_dashboard.js"):
         src = str(BASE_DIR / filename)
         args.extend(["--ro-bind", src, src])
     args.extend(["--bind", str(router_db), str(router_db)])

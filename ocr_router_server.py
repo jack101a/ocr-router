@@ -289,12 +289,18 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
     },
 }
 DEFAULT_SETTINGS: dict[str, Any] = {
-    "small_crop_max_pixels": 250000,
+    "small_crop_max_pixels": 600000,
+    "local_first_screenshots": False,
+    "local_confidence_threshold": 0.90,
     "nvidia_model": DEFAULT_NVIDIA_MODEL,
     "secondary_model": DEFAULT_NVIDIA_MODEL,
     "pause_public_ocr": False,
     "force_local_only": False,
     "smart_routing": True,
+    "cache_enabled": False,
+    "local_en_enabled": True,
+    "local_hi_enabled": True,
+    "default_local_lang": "en",
     "primary_model": DEFAULT_PRIMARY_MODEL,
     "fallback_models": json.dumps(DEFAULT_FALLBACK_MODELS),
     "light_model": DEFAULT_LIGHT_MODEL,
@@ -307,6 +313,39 @@ MODEL_ID_RE = re.compile(
 from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response  # noqa: E402
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps  # noqa: E402
+
+import security_utils  # noqa: E402
+import spatial  # noqa: E402
+import triage  # noqa: E402
+
+KEY_CIPHER = security_utils.KeyCipher(os.environ.get('DB_ENC_KEY') or CFG.session_secret)
+_SHARED_HTTP_CLIENT: Any = None
+_SHARED_HTTP_LOCK = asyncio.Lock()
+
+
+def _build_shared_http_client():
+    import httpx
+
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(22.0, connect=8.0),
+        limits=httpx.Limits(max_connections=40, max_keepalive_connections=20, keepalive_expiry=60.0),
+    )
+
+
+async def _get_http_client():
+    global _SHARED_HTTP_CLIENT
+    if _SHARED_HTTP_CLIENT is None or _SHARED_HTTP_CLIENT.is_closed:
+        async with _SHARED_HTTP_LOCK:
+            if _SHARED_HTTP_CLIENT is None or _SHARED_HTTP_CLIENT.is_closed:
+                _SHARED_HTTP_CLIENT = _build_shared_http_client()
+    return _SHARED_HTTP_CLIENT
+
+
+@asynccontextmanager
+async def _http_session(timeout: Any = None):
+    # Reuse the shared pooled AsyncClient when running normally.
+    client = await _get_http_client()
+    yield client
 
 
 # ---------------------------------------------------------------------------
@@ -381,23 +420,35 @@ def redact_secrets(text: Any) -> str:
     return s[:500]
 
 
+def _is_trusted_proxy(request: Request) -> bool:
+    host = (request.client.host if request.client else "") or ""
+    return host in ("127.0.0.1", "::1", "localhost", "testclient")
+
+
+def _is_https_request(request: Request | None) -> bool:
+    if request is None:
+        return False
+    if request.url.scheme == "https":
+        return True
+    if _is_trusted_proxy(request):
+        proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+        return proto == "https"
+    return False
+
+
 def client_ip(request: Request) -> str:
-    cf = (request.headers.get("cf-connecting-ip") or "").split(",")[0].strip()
-    if cf:
-        return cf
+    if _is_trusted_proxy(request):
+        cf = (request.headers.get("cf-connecting-ip") or "").split(",")[0].strip()
+        if cf:
+            return cf
     return request.client.host if request.client else "unknown"
 
 
 # ---------------------------------------------------------------------------
 # Image handling / OCR cleaning
 # ---------------------------------------------------------------------------
-def xerox_clean_pipeline(img: Image.Image) -> Image.Image:
-    """Pure Pillow document cleaning: grayscale, autocontrast, sharpen, white bg."""
-    gray = ImageOps.grayscale(img)
-    gray = ImageOps.autocontrast(gray, cutoff=1)
-    gray = gray.filter(ImageFilter.UnsharpMask(radius=1.5, percent=150, threshold=3))
-    gray = gray.point(lambda p: 255 if p >= 215 else min(254, int(p * 255 / 215)))
-    return gray.convert("RGB")
+def xerox_clean_pipeline(img: Image.Image, skew_deg: float = 0.0) -> Image.Image:
+    return triage.xerox_clean_pipeline(img, skew_deg=skew_deg)
 
 
 def decode_and_prepare(data: bytes, xerox_clean: bool) -> Image.Image:
@@ -601,8 +652,27 @@ class Database:
                     last_used_at REAL,
                     request_count INTEGER NOT NULL DEFAULT 0
                 );
+                CREATE TABLE IF NOT EXISTS admin_sessions (
+                    sid TEXT PRIMARY KEY,
+                    expires_at REAL NOT NULL,
+                    created_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS presets (
+                    slug TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    config_json TEXT NOT NULL,
+                    owner_label TEXT NOT NULL DEFAULT '',
+                    is_shared INTEGER NOT NULL DEFAULT 1,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
                 """
             )
+            pcols = {r["name"] for r in conn.execute("PRAGMA table_info(presets)").fetchall()}
+            if "owner_label" not in pcols:
+                conn.execute("ALTER TABLE presets ADD COLUMN owner_label TEXT NOT NULL DEFAULT ''")
+            if "is_shared" not in pcols:
+                conn.execute("ALTER TABLE presets ADD COLUMN is_shared INTEGER NOT NULL DEFAULT 1")
         os.chmod(self.path, 0o600)
 
     def _seed(
@@ -691,6 +761,11 @@ class Database:
         out["pause_public_ocr"] = parse_bool(raw.get("pause_public_ocr", "false"))
         out["force_local_only"] = parse_bool(raw.get("force_local_only", "false"))
         out["smart_routing"] = parse_bool(raw.get("smart_routing", "true"))
+        out["cache_enabled"] = parse_bool(raw.get("cache_enabled", "false"))
+        out["local_en_enabled"] = parse_bool(raw.get("local_en_enabled", "true"))
+        out["local_hi_enabled"] = parse_bool(raw.get("local_hi_enabled", "true"))
+        def_loc = (raw.get("default_local_lang") or "en").strip().lower()
+        out["default_local_lang"] = def_loc if def_loc in ("en", "hi") else "en"
         primary = (raw.get("primary_model") or DEFAULT_PRIMARY_MODEL).strip()
         out["primary_model"] = primary if MODEL_ID_RE.fullmatch(primary) else DEFAULT_PRIMARY_MODEL
         light = (raw.get("light_model") or DEFAULT_LIGHT_MODEL).strip()
@@ -729,24 +804,32 @@ class Database:
                     (k, sv),
                 )
 
-    # -- keys --
+    # -- keys (encrypted at rest via KEY_CIPHER) --
+    @staticmethod
+    def _decrypt_key_row(row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        if d.get("api_key"):
+            d["api_key"] = KEY_CIPHER.decrypt(str(d["api_key"]))
+        return d
+
     def list_keys(self) -> list[dict[str, Any]]:
         with self._db() as conn:
             rows = conn.execute("SELECT * FROM api_keys ORDER BY id ASC").fetchall()
-        return [dict(r) for r in rows]
+        return [self._decrypt_key_row(r) for r in rows]
 
     def get_key(self, key_id: int) -> dict[str, Any] | None:
         with self._db() as conn:
             row = conn.execute("SELECT * FROM api_keys WHERE id=?", (key_id,)).fetchone()
-        return dict(row) if row else None
+        return self._decrypt_key_row(row) if row else None
 
     def add_key(self, provider: str, label: str, api_key: str) -> dict[str, Any]:
         now = time.time()
+        stored_key = KEY_CIPHER.encrypt(api_key)
         with self._db() as conn:
             cur = conn.execute(
                 "INSERT INTO api_keys(provider, label, api_key, enabled, status, created_at) "
                 "VALUES(?, ?, ?, 1, 'healthy', ?)",
-                (provider, label, api_key, now),
+                (provider, label, stored_key, now),
             )
             key_id = int(cur.lastrowid)
         return self.get_key(key_id) or {}
@@ -800,7 +883,7 @@ class Database:
                 "ORDER BY COALESCE(last_used_at, 0) ASC, id ASC",
                 (provider,),
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [self._decrypt_key_row(r) for r in rows]
 
     def provider_enabled_count(self, provider: str) -> int:
         with self._db() as conn:
@@ -1032,6 +1115,110 @@ class Database:
         return out
 
 
+    # -- admin sessions (revocable) --
+    def create_admin_session(self, sid: str, expires_at: float) -> None:
+        now = time.time()
+        with self._db() as conn:
+            conn.execute("DELETE FROM admin_sessions WHERE expires_at <= ?", (now,))
+            conn.execute(
+                "INSERT OR REPLACE INTO admin_sessions(sid, expires_at, created_at) VALUES(?, ?, ?)",
+                (sid, expires_at, now),
+            )
+
+    def is_admin_session_active(self, sid: str, now: float | None = None) -> bool:
+        ts = time.time() if now is None else now
+        with self._db() as conn:
+            row = conn.execute(
+                "SELECT expires_at FROM admin_sessions WHERE sid=?", (sid,)
+            ).fetchone()
+        return bool(row and float(row["expires_at"]) > ts)
+
+    def revoke_admin_session(self, sid: str) -> None:
+        with self._db() as conn:
+            conn.execute("DELETE FROM admin_sessions WHERE sid=?", (sid,))
+
+    # -- named presets (per API key + optional cross-user sharing) --
+    def _preset_row_to_dict(self, r: sqlite3.Row, viewer_label: str | None = None) -> dict[str, Any]:
+        try:
+            cfg = json.loads(r["config_json"])
+        except Exception:
+            cfg = {}
+        owner = str(r["owner_label"] or "")
+        shared = bool(r["is_shared"])
+        d = {
+            "slug": r["slug"],
+            "name": r["name"],
+            "config": cfg,
+            "owner": owner or "admin",
+            "shared": shared,
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+        if viewer_label is not None:
+            d["owned"] = (owner == viewer_label)
+        return d
+
+    def list_presets(self, owner_label: str | None = None) -> list[dict[str, Any]]:
+        with self._db() as conn:
+            if owner_label is None:
+                rows = conn.execute("SELECT * FROM presets ORDER BY slug ASC").fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM presets WHERE owner_label=? OR is_shared=1 ORDER BY slug ASC",
+                    (owner_label,),
+                ).fetchall()
+        return [self._preset_row_to_dict(r, viewer_label=owner_label) for r in rows]
+
+    def get_preset(self, slug: str, owner_label: str | None = None) -> dict[str, Any] | None:
+        with self._db() as conn:
+            row = conn.execute("SELECT * FROM presets WHERE slug=?", (slug,)).fetchone()
+        if not row:
+            return None
+        owner = str(row["owner_label"] or "")
+        shared = bool(row["is_shared"])
+        if owner_label is not None and owner != owner_label and not shared:
+            return None
+        return self._preset_row_to_dict(row, viewer_label=owner_label)
+
+    def upsert_preset(
+        self,
+        slug: str,
+        name: str,
+        config: dict[str, Any],
+        owner_label: str = "",
+        is_shared: bool = True,
+        allow_override_other: bool = True,
+    ) -> dict[str, Any] | None:
+        now = time.time()
+        cfg_json = json.dumps(config, ensure_ascii=False)
+        with self._db() as conn:
+            existing = conn.execute("SELECT owner_label FROM presets WHERE slug=?", (slug,)).fetchone()
+            if existing and not allow_override_other:
+                existing_owner = str(existing["owner_label"] or "")
+                if existing_owner != owner_label:
+                    return None
+            conn.execute(
+                "INSERT INTO presets(slug, name, config_json, owner_label, is_shared, created_at, updated_at) "
+                "VALUES(?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(slug) DO UPDATE SET name=excluded.name, config_json=excluded.config_json, "
+                "is_shared=excluded.is_shared, updated_at=excluded.updated_at",
+                (slug, name, cfg_json, owner_label, 1 if is_shared else 0, now, now),
+            )
+        return self.get_preset(slug, owner_label=owner_label if not allow_override_other else None)
+
+    def delete_preset(self, slug: str, owner_label: str | None = None) -> bool:
+        with self._db() as conn:
+            if owner_label is None:
+                cur = conn.execute("DELETE FROM presets WHERE slug=?", (slug,))
+            else:
+                cur = conn.execute(
+                    "DELETE FROM presets WHERE slug=? AND owner_label=?",
+                    (slug, owner_label),
+                )
+            return cur.rowcount > 0
+
+
+
 db = Database(
     DB_PATH,
     CFG.gemini_api_keys,
@@ -1143,8 +1330,11 @@ class LocalEngine:
         result = self.ocr(arr)
         txts = getattr(result, "txts", None) or ()
         scores = getattr(result, "scores", None) or ()
+        raw_boxes = getattr(result, "boxes", None)
+        if raw_boxes is None:
+            raw_boxes = ()
         lines: list[dict[str, Any]] = []
-        for txt, score in zip(txts, scores, strict=False):
+        for idx, (txt, score) in enumerate(zip(txts, scores, strict=False)):
             text = str(txt).strip()
             if not text:
                 continue
@@ -1152,7 +1342,15 @@ class LocalEngine:
                 conf = round(float(score), 4)
             except (TypeError, ValueError):
                 conf = 0.0
-            lines.append({"text": text, "confidence": conf})
+            entry: dict[str, Any] = {"text": text, "confidence": conf}
+            try:
+                if idx < len(raw_boxes):
+                    entry["poly"] = [
+                        [float(pt[0]), float(pt[1])] for pt in raw_boxes[idx]
+                    ]
+            except Exception:
+                pass
+            lines.append(entry)
         return "\n".join(item["text"] for item in lines), lines
 
 
@@ -1219,10 +1417,27 @@ class LocalEngineManager:
     async def run_local(self, img: Image.Image, lang: str = "hi") -> dict[str, Any]:
         lang = "en" if lang == "en" else "hi"
         name = self._name(lang)
+        cfg_settings = db.get_settings()
+        if lang == "en" and not cfg_settings.get("local_en_enabled", True):
+            raise HTTPException(
+                status_code=503,
+                detail="Local OCR engine (local_en) is disabled in settings",
+            )
+        if lang == "hi" and not cfg_settings.get("local_hi_enabled", True):
+            raise HTTPException(
+                status_code=503,
+                detail="Local OCR engine (local / Hindi) is disabled in settings",
+            )
         async with self.sem:
             engine = self.engines.get(name)
             if engine is None:
-                engine = await asyncio.to_thread(self._load_sync, lang)
+                try:
+                    engine = await asyncio.to_thread(self._load_sync, lang)
+                except (ModuleNotFoundError, FileNotFoundError, ImportError) as exc:
+                    raise HTTPException(
+                        status_code=503,
+                        detail=f"Local OCR engine ({name}) unavailable on this host: {exc}",
+                    )
             text, lines = await asyncio.to_thread(engine.run, img)
             self.last_used[name] = time.time()
             return {
@@ -1385,7 +1600,16 @@ def parse_post_rules(raw: Any) -> dict[str, Any]:
     if not isinstance(obj, dict):
         raise HTTPException(status_code=400, detail="post_rules must be a JSON object")
     rules: dict[str, Any] = {}
-    for field in ("strip_special", "uppercase", "singleline", "abbreviate_address"):
+    for field in (
+        "strip_special",
+        "strip_punctuation",
+        "digits_only",
+        "uppercase",
+        "lowercase",
+        "titlecase",
+        "singleline",
+        "abbreviate_address",
+    ):
         if field in obj and obj[field] is not None:
             rules[field] = parse_bool(obj[field])
     if "max_chars" in obj and obj["max_chars"] is not None:
@@ -1439,7 +1663,7 @@ async def _gemini_text_trim(result: dict[str, Any], text: str, max_chars: int) -
     base = _provider_base_url("gemini") or CFG.gemini_api_base
     url = f"{base}/models/{model}:generateContent"
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=8.0)) as client:
+        async with _http_session() as client:
             resp = await client.post(url, params={"key": key["api_key"]}, json=payload)
     except httpx.HTTPError as exc:
         db.mark_key_error(key["id"], f"trim: {type(exc).__name__}")
@@ -1479,7 +1703,7 @@ async def _openai_text_trim(
         return None
     key = keys[0]
     prompt = _trim_prompt(text, max_chars)
-    url = f"{base}/{model}"
+    url = _nvidia_chat_url(model) if provider_slug == "nvidia" else _openai_chat_url(base)
     payload = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
@@ -1488,7 +1712,7 @@ async def _openai_text_trim(
     }
     headers = {"Authorization": f"Bearer {key['api_key']}", "Accept": "application/json"}
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=8.0)) as client:
+        async with _http_session() as client:
             resp = await client.post(url, headers=headers, json=payload)
     except httpx.HTTPError as exc:
         db.mark_key_error(key["id"], f"trim: {type(exc).__name__}")
@@ -1526,12 +1750,21 @@ async def trim_text_with_llm(result: dict[str, Any], text: str, max_chars: int) 
 async def apply_post_rules(text: str, rules: dict[str, Any], result: dict[str, Any]) -> str:
     if not rules:
         return text
+    if rules.get("digits_only"):
+        text = re.sub(r"\D+", "", text)
+    if rules.get("strip_punctuation"):
+        text = re.sub(r"[,;:\-–—/\\|()\[\]{}\"'`]+", " ", text)
+        text = re.sub(r"[ \t]{2,}", " ", text).strip()
     if rules.get("strip_special"):
         text = strip_special_text(text)
     if rules.get("abbreviate_address"):
         text = apply_abbreviations(text)
     if rules.get("uppercase"):
         text = text.upper()
+    elif rules.get("lowercase"):
+        text = text.lower()
+    elif rules.get("titlecase"):
+        text = text.title()
     if rules.get("singleline"):
         text = re.sub(r"\s+", " ", text).strip()
     max_chars = rules.get("max_chars")
@@ -1584,20 +1817,21 @@ def _provider_base_url(slug: str) -> str | None:
 
 
 def _gemini_models_payload(
-    model: str, prompt_text: str, mime: str, image_b64: str
+    model: str,
+    prompt_text: str,
+    mime: str,
+    image_b64: str,
+    extra_images: list[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     gen_cfg: dict[str, Any] = {"temperature": 0}
-    if model.startswith("gemma"):
-        gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}  # gemma: thinking OFF
+    parts: list[dict[str, Any]] = [
+        {"text": prompt_text},
+        {"inline_data": {"mime_type": mime, "data": image_b64}},
+    ]
+    for ex_mime, ex_b64 in extra_images or []:
+        parts.append({"inline_data": {"mime_type": ex_mime, "data": ex_b64}})
     return {
-        "contents": [
-            {
-                "parts": [
-                    {"text": prompt_text},
-                    {"inline_data": {"mime_type": mime, "data": image_b64}},
-                ]
-            }
-        ],
+        "contents": [{"parts": parts}],
         "generationConfig": gen_cfg,
     }
 
@@ -1607,6 +1841,7 @@ async def call_gemini_models(
     mime: str,
     prompt_text: str,
     models: tuple[str, ...] | list[str],
+    extra_images: list[tuple[bytes, str]] | None = None,
 ) -> dict[str, Any]:
     import httpx
 
@@ -1615,10 +1850,13 @@ async def call_gemini_models(
         raise CloudError("No enabled Gemini API keys available", 503)
 
     b64 = base64.b64encode(image_data).decode("ascii")
+    extra_b64 = [
+        (ex_mime, base64.b64encode(ex_bytes).decode("ascii"))
+        for ex_bytes, ex_mime in (extra_images or [])
+    ]
     last_err = "no attempt"
     attempted_any = False
-    timeout = httpx.Timeout(60.0, connect=10.0)
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with _http_session() as client:
         for model in models:
             failed_ids_this_model: set[int] = set()
             model_payload_problem = False
@@ -1634,7 +1872,9 @@ async def call_gemini_models(
                 attempted_any = True
                 base = _provider_base_url("gemini") or CFG.gemini_api_base
                 url = f"{base}/models/{model}:generateContent"
-                payload = _gemini_models_payload(model, prompt_text, mime, b64)
+                payload = _gemini_models_payload(
+                    model, prompt_text, mime, b64, extra_images=extra_b64
+                )
                 try:
                     resp = await client.post(url, params={"key": key["api_key"]}, json=payload)
                 except httpx.HTTPError as exc:
@@ -1716,12 +1956,17 @@ async def call_routed_model(
     mime: str,
     prompt_text: str,
     settings: dict[str, Any],
+    extra_images: list[tuple[bytes, str]] | None = None,
 ) -> dict[str, Any]:
     provider = model_provider(model, settings)
     if provider == "gemini":
-        return await call_gemini_models(image_data, mime, prompt_text, [model])
+        return await call_gemini_models(
+            image_data, mime, prompt_text, [model], extra_images=extra_images
+        )
     if provider:
-        return await call_provider_models(provider, image_data, mime, prompt_text, model=model)
+        return await call_provider_models(
+            provider, image_data, mime, prompt_text, model=model, extra_images=extra_images
+        )
     raise CloudError(f"Unknown provider for model: {model}", 400)
 
 
@@ -1761,6 +2006,7 @@ async def call_openai_models(
     mime: str,
     prompt_text: str,
     model: str | None = None,
+    extra_images: list[tuple[bytes, str]] | None = None,
 ) -> dict[str, Any]:
     """Generic OpenAI-compatible chat-completions adapter for any registered provider."""
     import httpx
@@ -1773,16 +2019,22 @@ async def call_openai_models(
         raise CloudError(f"No enabled {provider_slug} API keys available", 503)
     model = model or db.get_settings()["secondary_model"]
     b64 = base64.b64encode(image_data).decode("ascii")
+    content_parts: list[dict[str, Any]] = [
+        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+    ]
+    for ex_bytes, ex_mime in extra_images or []:
+        ex_b64 = base64.b64encode(ex_bytes).decode("ascii")
+        content_parts.append(
+            {"type": "image_url", "image_url": {"url": f"data:{ex_mime};base64,{ex_b64}"}}
+        )
+    content_parts.append({"type": "text", "text": prompt_text})
     url = _openai_chat_url(base)
     payload = {
         "model": model,
         "messages": [
             {
                 "role": "user",
-                "content": [
-                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
-                    {"type": "text", "text": prompt_text},
-                ],
+                "content": content_parts,
             }
         ],
         "max_tokens": 1024,
@@ -1791,8 +2043,7 @@ async def call_openai_models(
     last_err = "no attempt"
     attempted_any = False
     failed_ids_this_model: set[int] = set()
-    timeout = httpx.Timeout(60.0, connect=10.0)
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with _http_session() as client:
         while True:
             eligible = [
                 k
@@ -1921,7 +2172,15 @@ def _extract_nvidia_cv_text(payload: Any) -> tuple[str, list[dict[str, Any]]]:
                 conf = float(pred.get("confidence")) if pred.get("confidence") is not None else 1.0
             except (TypeError, ValueError):
                 conf = 1.0
-            lines.append({"text": text, "confidence": conf})
+            line_rec: dict[str, Any] = {"text": text, "confidence": conf}
+            bpoly = det.get("bounding_poly") or det.get("bbox")
+            if isinstance(bpoly, dict) and isinstance(bpoly.get("vertices"), list):
+                pts = [[v.get("x", 0), v.get("y", 0)] for v in bpoly["vertices"] if isinstance(v, dict)]
+                if len(pts) >= 2:
+                    line_rec["poly"] = pts
+            elif isinstance(bpoly, list):
+                line_rec["poly"] = bpoly
+            lines.append(line_rec)
     return "\n".join(pieces).strip(), lines
 
 
@@ -1944,11 +2203,12 @@ async def call_nvidia_models(
     mime: str,
     prompt_text: str,
     model: str | None = None,
+    extra_images: list[tuple[bytes, str]] | None = None,
 ) -> dict[str, Any]:
     """Model-aware NVIDIA adapter supporting both public NIM endpoints.
 
-    - nvidia/nemotron-ocr-v2 -> CV endpoint (structured OCR detections, no prompt)
-    - every other NVIDIA model -> Integrate /v1/chat/completions (vision chat)
+    - nvidia/nemotron-ocr-v2 -> CV endpoint (structured OCR detections, single image, no prompt)
+    - every other NVIDIA model -> Integrate /v1/chat/completions (vision chat, multi-image)
     """
     import httpx
 
@@ -1959,6 +2219,11 @@ async def call_nvidia_models(
         raise CloudError("No enabled nvidia API keys available", 503)
     model = model or db.get_settings()["secondary_model"]
     is_cv = model == DEFAULT_NVIDIA_CV_MODEL
+    if is_cv and extra_images:
+        raise CloudError(
+            f"{model} supports only 1 image per request; use a vision chat model for multi-image",
+            400,
+        )
     if is_cv:
         cv_mime, cv_bytes = await asyncio.to_thread(_prepare_nvidia_cv_image, image_data, mime)
         b64 = base64.b64encode(cv_bytes).decode("ascii")
@@ -1968,16 +2233,22 @@ async def call_nvidia_models(
         }
     else:
         b64 = base64.b64encode(image_data).decode("ascii")
+        content_parts: list[dict[str, Any]] = [
+            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+        ]
+        for ex_bytes, ex_mime in extra_images or []:
+            ex_b64 = base64.b64encode(ex_bytes).decode("ascii")
+            content_parts.append(
+                {"type": "image_url", "image_url": {"url": f"data:{ex_mime};base64,{ex_b64}"}}
+            )
+        content_parts.append({"type": "text", "text": prompt_text})
         url = _nvidia_chat_url(model)
         payload = {
             "model": model,
             "messages": [
                 {
                     "role": "user",
-                    "content": [
-                        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
-                        {"type": "text", "text": prompt_text},
-                    ],
+                    "content": content_parts,
                 }
             ],
             "max_tokens": 1024,
@@ -1986,8 +2257,7 @@ async def call_nvidia_models(
     last_err = "no attempt"
     attempted_any = False
     failed_ids: set[int] = set()
-    timeout = httpx.Timeout(60.0, connect=10.0)
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with _http_session() as client:
         while True:
             eligible = [
                 k for k in db.eligible_keys("nvidia", time.time()) if k["id"] not in failed_ids
@@ -2108,8 +2378,7 @@ async def call_mistral_ocr(
     last_err = "no attempt"
     attempted_any = False
     failed_ids: set[int] = set()
-    timeout = httpx.Timeout(60.0, connect=10.0)
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with _http_session() as client:
         while True:
             eligible = [
                 k for k in db.eligible_keys("mistral", time.time()) if k["id"] not in failed_ids
@@ -2204,14 +2473,24 @@ async def call_provider_models(
     mime: str,
     prompt_text: str,
     model: str | None = None,
+    extra_images: list[tuple[bytes, str]] | None = None,
 ) -> dict[str, Any]:
     if provider_slug == "nvidia":
-        return await call_nvidia_models(image_data, mime, prompt_text, model=model)
+        return await call_nvidia_models(
+            image_data, mime, prompt_text, model=model, extra_images=extra_images
+        )
     if provider_slug == "mistral":
         resolved = model or db.get_settings()["secondary_model"]
         if resolved.startswith("mistral-ocr"):
+            if extra_images:
+                raise CloudError(
+                    f"{resolved} supports only 1 image per request; use a vision chat model for multi-image",
+                    400,
+                )
             return await call_mistral_ocr(image_data, mime, prompt_text, model=resolved)
-    return await call_openai_models(provider_slug, image_data, mime, prompt_text, model=model)
+    return await call_openai_models(
+        provider_slug, image_data, mime, prompt_text, model=model, extra_images=extra_images
+    )
 
 
 async def call_nvidia_current_model(
@@ -2287,29 +2566,54 @@ def configured_model_chain(settings: dict[str, Any], mode: str = "standard") -> 
     return chain
 
 
-def build_effective_prompt(settings: dict[str, Any], custom_prompt: str | None) -> str:
+STRICT_VERBATIM_GUARD = (
+    "CRITICAL: Transcribe ONLY characters literally visible in the image. "
+    "Do NOT guess, autocorrect, infer, translate, or fill in missing/unclear text. "
+    "If unreadable, output an empty string."
+)
+
+
+def build_effective_prompt(
+    settings: dict[str, Any],
+    custom_prompt: str | None,
+    strict_verbatim: bool = False,
+) -> str:
     """A request custom prompt replaces the global system prompt.
 
     The global system prompt applies only when no custom prompt is supplied.
     """
     if custom_prompt is not None and custom_prompt.strip():
-        return custom_prompt.strip()
-    system_prompt = str(settings.get("system_prompt") or "").strip()
-    return f"{system_prompt}\n\n{DEFAULT_PROMPT}" if system_prompt else DEFAULT_PROMPT
+        base = custom_prompt.strip()
+    else:
+        system_prompt = str(settings.get("system_prompt") or "").strip()
+        base = f"{system_prompt}\n\n{DEFAULT_PROMPT}" if system_prompt else DEFAULT_PROMPT
+    if strict_verbatim:
+        base = f"{STRICT_VERBATIM_GUARD}\n\n{base}"
+    return base
 
 
-def choose_local_lang(engine: str, language: str, custom_prompt: str | None) -> str:
-    if engine in ("local_en", "rapidocr_en"):
+def choose_local_lang(
+    engine: str,
+    language: str,
+    custom_prompt: str | None,
+    settings: dict[str, Any] | None = None,
+) -> str:
+    s = settings or db.get_settings()
+    en_ok = bool(s.get("local_en_enabled", True))
+    hi_ok = bool(s.get("local_hi_enabled", True))
+    def_lang = s.get("default_local_lang", "en")
+    if def_lang not in ("en", "hi"):
+        def_lang = "en"
+
+    if engine in ("local_en", "rapidocr_en") or language == "en":
         return "en"
-    if engine in ("local", "local_hi", "rapidocr_hi"):
+    if engine in ("local", "local_hi", "rapidocr_hi") or language == "hi":
         return "hi"
-    if language == "en":
+    if def_lang == "en" and en_ok:
         return "en"
-    if language == "hi":
+    if def_lang == "hi" and hi_ok:
         return "hi"
-    if language == "auto":
-        return "hi"  # Devanagari v5 also recognizes Latin/English and digits
-    return "hi"
+    return "en" if en_ok else "hi"
 
 
 def analyze_image_route(
@@ -2340,17 +2644,27 @@ def analyze_image_route(
     )
     devanagari_prompt = any("\u0900" <= ch <= "\u097f" for ch in (custom_prompt or ""))
     small_crop = pixels <= int(settings.get("small_crop_max_pixels") or 250000)
+    tq = triage.analyze_image_quality(img)
     smart = bool(settings.get("smart_routing", True))
+    # Route small non-blurry crops to light_model when smart routing is enabled.
+    # Explicit complex prompts (e.g. multi-field extraction / JSON / tables) stay on
+    # standard/primary_model for highest accuracy.
     light_route = bool(
-        smart and small_crop and custom_prompt is None and edge_density < 0.12 and not prompt_intent
+        smart
+        and small_crop
+        and not prompt_intent
+        and tq["archetype"] != "blurry_photo"
     )
-    reasons = []
-    reasons.append("smart=off" if not smart else "smart=on")
-    reasons.append("small_crop" if small_crop else "standard_size")
+    reasons = [
+        "smart=on" if smart else "smart=off",
+        f"archetype={tq['archetype']}",
+        "small_crop" if small_crop else "standard_size",
+    ]
     if custom_prompt is not None:
         reasons.append("custom_prompt")
     reasons.append(f"edge_density={edge_density:.3f}")
-    reasons.append(f"contrast={contrast:.1f}")
+    reasons.append(f"blur_var={tq['blur_var']:.1f}")
+    reasons.append(f"skew={tq['skew_deg']:.1f}")
     if prompt_intent:
         reasons.append("complex_prompt_intent")
     if devanagari_prompt:
@@ -2365,6 +2679,7 @@ def analyze_image_route(
         "contrast": round(contrast, 1),
         "prompt_intent": prompt_intent,
         "devanagari_prompt": devanagari_prompt,
+        "triage": tq,
         "reason": " ".join(reasons),
     }
 
@@ -2518,8 +2833,6 @@ def _fallback_catalog_for(slug: str, settings: dict[str, Any]) -> list[str]:
 
 
 async def discover_models(force: bool = False) -> dict[str, Any]:
-    import httpx
-
     now = time.time()
     with _MODEL_CACHE_LOCK:
         cached = _models_cache.get("data")
@@ -2547,8 +2860,7 @@ async def discover_models(force: bool = False) -> dict[str, Any]:
     errors: dict[str, str] = {}
     provider_status: dict[str, dict[str, Any]] = {}
 
-    timeout = httpx.Timeout(15.0, connect=6.0)
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with _http_session() as client:
         for prov in all_providers:
             slug = str(prov["slug"])
             kind = str(prov["kind"])
@@ -2693,30 +3005,43 @@ def _b64url_decode(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + pad)
 
 
-def make_session_token() -> str:
-    exp = int(time.time()) + ADMIN_SESSION_TTL_SEC
-    payload = f"admin.{exp}".encode("ascii")
-    sig = hmac.new(CFG.session_secret.encode("utf-8"), payload, hashlib.sha256).digest()
-    return f"{_b64url(payload)}.{_b64url(sig)}"
-
-
-def verify_session_token(token: str | None) -> bool:
+def _extract_session_sid(token: str | None) -> str | None:
     if not token or "." not in token:
-        return False
+        return None
     try:
         payload_part, sig_part = token.split(".", 1)
         payload = _b64url_decode(payload_part)
         sig = _b64url_decode(sig_part)
         expected = hmac.new(CFG.session_secret.encode("utf-8"), payload, hashlib.sha256).digest()
         if not hmac.compare_digest(sig, expected):
-            return False
-        text = payload.decode("ascii")
-        role, exp_s = text.split(".", 1)
-        if role != "admin":
-            return False
-        return int(exp_s) > int(time.time())
+            return None
+        parts = payload.decode("ascii").split(".")
+        if parts[0] != "admin":
+            return None
+        exp = int(parts[1])
+        if exp <= int(time.time()):
+            return None
+        return parts[2] if len(parts) >= 3 else ""
     except Exception:
+        return None
+
+
+def make_session_token() -> str:
+    exp = int(time.time()) + ADMIN_SESSION_TTL_SEC
+    sid = secrets.token_urlsafe(16)
+    payload = f"admin.{exp}.{sid}".encode("ascii")
+    sig = hmac.new(CFG.session_secret.encode("utf-8"), payload, hashlib.sha256).digest()
+    db.create_admin_session(sid, float(exp))
+    return f"{_b64url(payload)}.{_b64url(sig)}"
+
+
+def verify_session_token(token: str | None) -> bool:
+    sid = _extract_session_sid(token)
+    if sid is None:
         return False
+    if sid == "":
+        return True
+    return db.is_admin_session_active(sid)
 
 
 CSRF_HEADER = "x-requested-with"
@@ -2786,6 +3111,13 @@ async def lifespan(app: FastAPI):
             await monitor
         except (asyncio.CancelledError, Exception):
             pass
+        global _SHARED_HTTP_CLIENT
+        if _SHARED_HTTP_CLIENT is not None and not _SHARED_HTTP_CLIENT.is_closed:
+            try:
+                await _SHARED_HTTP_CLIENT.aclose()
+            except Exception:
+                pass
+            _SHARED_HTTP_CLIENT = None
         async with local_manager.sem:
             await asyncio.to_thread(local_manager.unload_all_sync)
         log.info("Shutdown complete")
@@ -2803,10 +3135,8 @@ def _apply_security_headers(resp: Response, request: Request | None = None, path
     if path.startswith("/admin"):
         resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
         resp.headers["Cross-Origin-Resource-Policy"] = "same-origin"
-    if request is not None:
-        proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
-        if proto == "https":
-            resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    if _is_https_request(request):
+        resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
 
 
 @app.middleware("http")
@@ -2842,13 +3172,19 @@ async def cors_and_security_middleware(request: Request, call_next):
 
 
 def _available_engines() -> list[str]:
-    engines = ["local", "local_en"]
+    s = db.get_settings()
+    engines: list[str] = []
+    if s.get("local_hi_enabled", True):
+        engines.append("local")
+    if s.get("local_en_enabled", True):
+        engines.append("local_en")
     for prov in db.list_providers(enabled_only=True):
         slug = str(prov["slug"])
         if db.provider_enabled_count(slug) > 0:
-            engines.append(slug)
-            if prov["kind"] == "gemini":
-                engines.extend(["gemini", "gemma"])
+            if slug not in engines:
+                engines.append(slug)
+            if prov["kind"] == "gemini" and "gemma" not in engines:
+                engines.append("gemma")
     return engines
 
 
@@ -2885,9 +3221,115 @@ async def health() -> dict[str, Any]:
         "status": "ok",
         "mode": "on_demand",
         "service": "ocr-router",
-        "version": "3.0.0",
+        "version": "3.2.0",
         "local_time_ist": now_ist().strftime("%Y-%m-%d %H:%M:%S %Z"),
     }
+
+
+@app.get("/capabilities")
+async def capabilities_route(request: Request) -> dict[str, Any]:
+    """Universal client discovery endpoint (requires X-API-Key)."""
+    caller_label = _check_auth(request)
+    settings = db.get_settings()
+    providers = [
+        {"slug": str(p["slug"]), "name": str(p.get("name") or p["slug"]), "kind": str(p.get("kind") or "")}
+        for p in db.list_providers(enabled_only=True)
+    ]
+    s_caps = settings
+    engines = ["auto"]
+    if s_caps.get("local_hi_enabled", True):
+        engines.append("local")
+    if s_caps.get("local_en_enabled", True):
+        engines.append("local_en")
+    for p in providers:
+        slug = p["slug"]
+        if slug not in engines:
+            engines.append(slug)
+        if slug == "gemini" and "gemma" not in engines:
+            engines.append("gemma")
+    presets = db.list_presets(owner_label=caller_label)
+    with _MODEL_CACHE_LOCK:
+        cached_models = _models_cache.get("data") or {}
+    cached_by_provider = cached_models.get("providers") if isinstance(cached_models, dict) else {}
+    models_map: dict[str, list[str]] = {
+        "local": ["ppocr_v5_devanagari", "ppocr_v5_en"],
+    }
+    for p in providers:
+        slug = p["slug"]
+        if isinstance(cached_by_provider, dict) and isinstance(cached_by_provider.get(slug), list):
+            models_map[slug] = list(cached_by_provider[slug])
+    return {
+        "ok": True,
+        "service": "ocr-router",
+        "version": "3.2.0",
+        "max_images": 6,
+        "engines": engines,
+        "providers": providers,
+        "local_models": ["ppocr_v5_devanagari", "ppocr_v5_en"],
+        "models": models_map,
+        "local_languages": ["auto", "hi", "en"],
+        "preprocess_modes": ["auto", "none", "soft", "xerox"],
+        "merge_modes": ["raw", "paragraph", "code", "singleline"],
+        "post_rules": [
+            "strip_special",
+            "strip_punctuation",
+            "digits_only",
+            "uppercase",
+            "lowercase",
+            "titlecase",
+            "singleline",
+            "abbreviate_address",
+            "max_chars",
+        ],
+        "presets": presets,
+        "defaults": {
+            "cache_enabled": bool(settings.get("cache_enabled", False)),
+            "auto_rotate": True,
+            "preprocess": "auto",
+            "merge_mode": "raw",
+            "primary_model": settings.get("primary_model"),
+            "light_model": settings.get("light_model"),
+        },
+    }
+
+
+@app.get("/presets")
+async def user_list_presets(request: Request) -> dict[str, Any]:
+    caller_label = _check_auth(request)
+    return {"ok": True, "caller": caller_label, "presets": db.list_presets(owner_label=caller_label)}
+
+
+@app.put("/presets/{slug}")
+async def user_upsert_preset(slug: str, request: Request) -> dict[str, Any]:
+    caller_label = _check_auth(request)
+    clean_slug = slug.strip().lower()
+    if not PRESET_SLUG_RE.fullmatch(clean_slug):
+        raise HTTPException(status_code=400, detail="Invalid preset slug (a-z, 0-9, -, _)")
+    data = await _admin_json(request)
+    name = str(data.get("name") or clean_slug).strip()[:80]
+    cfg = data.get("config")
+    if not isinstance(cfg, dict):
+        raise HTTPException(status_code=400, detail="config must be a JSON object")
+    shared = parse_bool(data.get("shared")) if "shared" in data else False
+    row = db.upsert_preset(
+        clean_slug,
+        name,
+        cfg,
+        owner_label=caller_label,
+        is_shared=shared,
+        allow_override_other=False,
+    )
+    if row is None:
+        raise HTTPException(status_code=403, detail="Preset slug is owned by another user; choose a different slug")
+    return {"ok": True, "preset": row}
+
+
+@app.delete("/presets/{slug}")
+async def user_delete_preset(slug: str, request: Request) -> dict[str, Any]:
+    caller_label = _check_auth(request)
+    if not db.delete_preset(slug.strip().lower(), owner_label=caller_label):
+        raise HTTPException(status_code=404, detail="Preset not found or owned by another user")
+    return {"ok": True, "deleted": slug}
 
 
 @app.get("/robots.txt")
@@ -2978,34 +3420,79 @@ async def _parse_request(request: Request) -> dict[str, Any]:
         except Exception:
             raise HTTPException(status_code=400, detail="Malformed multipart form data")
         file = form.get("file")
-        if file is None or isinstance(file, str):
-            raise HTTPException(status_code=400, detail="Missing 'file' field")
-        try:
-            image_data = await file.read()
-        except Exception:
-            raise HTTPException(status_code=400, detail="Unable to read uploaded file")
-        if len(image_data) > MAX_UPLOAD_BYTES:
-            raise HTTPException(status_code=413, detail="Upload exceeds 10 MB limit")
+        extra_files_raw = form.getlist("files") if hasattr(form, "getlist") else []
+        all_files: list[Any] = []
+        if file is not None and not isinstance(file, str):
+            all_files.append(file)
+        for ef in extra_files_raw:
+            if not isinstance(ef, str):
+                all_files.append(ef)
+        if not all_files:
+            raise HTTPException(status_code=400, detail="Missing 'file' or 'files' field")
+        if len(all_files) > 6:
+            raise HTTPException(status_code=400, detail="Maximum 6 images per request")
+        decoded_items: list[tuple[bytes, str | None]] = []
+        total_bytes = 0
+        for fobj in all_files:
+            try:
+                fdata = await fobj.read()
+            except Exception:
+                raise HTTPException(status_code=400, detail="Unable to read uploaded file")
+            if len(fdata) > MAX_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail="Upload exceeds 10 MB limit")
+            total_bytes += len(fdata)
+            if total_bytes > MAX_UPLOAD_BYTES * 2:
+                raise HTTPException(status_code=413, detail="Total upload exceeds 20 MB limit")
+            decoded_items.append((fdata, getattr(fobj, "content_type", None)))
+        image_data, mime = decoded_items[0]
+        extra_images_raw = decoded_items[1:]
         engine = str(form.get("engine") or "auto").strip().lower() or "auto"
         privacy = str(form.get("privacy") or "default").strip().lower() or "default"
         xerox = parse_bool(form.get("xerox_clean"))
         prompt_raw = form.get("prompt")
         prompt = str(prompt_raw) if prompt_raw is not None else None
         rules = parse_post_rules(form.get("post_rules"))
-        mime = getattr(file, "content_type", None)
         model_val = form.get("model")
         model = str(model_val).strip() if model_val is not None and str(model_val).strip() else None
         language = str(form.get("language") or "auto").strip().lower() or "auto"
+        preprocess = str(form.get("preprocess") or "").strip().lower() or (
+            "xerox" if xerox else "auto"
+        )
+        include_boxes = parse_bool(form.get("include_boxes"))
+        detect_entities = parse_bool(form.get("detect_entities"))
+        strict_verbatim = parse_bool(form.get("strict_verbatim"))
+        preset = str(form.get("preset") or "").strip() or None
+        af_raw = form.get("allow_fallback")
+        allow_fallback = parse_bool(af_raw) if af_raw is not None and str(af_raw).strip() != "" else None
+        ar_raw = form.get("auto_rotate")
+        auto_rotate = parse_bool(ar_raw) if ar_raw is not None and str(ar_raw).strip() != "" else True
+        detect_codes = parse_bool(form.get("detect_codes"))
+        ignore_regions = triage.parse_ignore_regions(form.get("ignore_regions"))
+        merge_mode = str(form.get("merge_mode") or "raw").strip().lower() or "raw"
+        uc_raw = form.get("use_cache")
+        use_cache = parse_bool(uc_raw) if uc_raw is not None and str(uc_raw).strip() != "" else None
         return {
             "image_data": image_data,
+            "extra_images": extra_images_raw,
             "engine": engine,
             "privacy": privacy,
             "xerox": xerox,
+            "preprocess": preprocess,
             "prompt": prompt,
             "post_rules": rules,
             "mime": mime,
             "model": model,
             "language": language,
+            "include_boxes": include_boxes,
+            "detect_entities": detect_entities,
+            "strict_verbatim": strict_verbatim,
+            "preset": preset,
+            "allow_fallback": allow_fallback,
+            "auto_rotate": auto_rotate,
+            "detect_codes": detect_codes,
+            "ignore_regions": ignore_regions,
+            "merge_mode": merge_mode,
+            "use_cache": use_cache,
         }
 
     if "application/json" in ctype:
@@ -3015,39 +3502,92 @@ async def _parse_request(request: Request) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail="Invalid JSON body")
         if not isinstance(payload, dict):
             raise HTTPException(status_code=400, detail="JSON body must be an object")
-        b64 = payload.get("image_base64")
-        if not isinstance(b64, str) or not b64.strip():
-            raise HTTPException(status_code=400, detail="Missing 'image_base64' field")
-        b64 = b64.strip()
-        if b64.startswith("data:") and "," in b64:
-            b64 = b64.split(",", 1)[1]
-        try:
-            image_data = base64.b64decode(b64, validate=True)
-        except Exception:
-            raise HTTPException(status_code=400, detail="Invalid base64 image data")
-        if len(image_data) > MAX_UPLOAD_BYTES:
-            raise HTTPException(status_code=413, detail="Upload exceeds 10 MB limit")
+        raw_list: list[tuple[str, str | None]] = []
+        b64_single = payload.get("image_base64")
+        mime_val = payload.get("mime_type")
+        default_mime = str(mime_val) if mime_val else None
+        if isinstance(b64_single, str) and b64_single.strip():
+            raw_list.append((b64_single.strip(), default_mime))
+        multi_raw = payload.get("images_base64")
+        if isinstance(multi_raw, list):
+            for entry in multi_raw:
+                if isinstance(entry, str) and entry.strip():
+                    raw_list.append((entry.strip(), default_mime))
+                elif isinstance(entry, dict) and isinstance(entry.get("data") or entry.get("image_base64"), str):
+                    d_str = str(entry.get("data") or entry.get("image_base64")).strip()
+                    m_str = str(entry.get("mime_type") or default_mime or "") or None
+                    if d_str:
+                        raw_list.append((d_str, m_str))
+        if not raw_list:
+            raise HTTPException(status_code=400, detail="Missing 'image_base64' or 'images_base64' field")
+        if len(raw_list) > 6:
+            raise HTTPException(status_code=400, detail="Maximum 6 images per request")
+        decoded_json_items: list[tuple[bytes, str | None]] = []
+        total_json_bytes = 0
+        for b64_item, item_mime in raw_list:
+            if b64_item.startswith("data:") and "," in b64_item:
+                head, b64_item = b64_item.split(",", 1)
+                if not item_mime and head.startswith("data:") and ";" in head:
+                    item_mime = head[5:].split(";", 1)[0] or None
+            try:
+                dec = base64.b64decode(b64_item, validate=True)
+            except Exception:
+                raise HTTPException(status_code=400, detail="Invalid base64 image data")
+            if len(dec) > MAX_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail="Upload exceeds 10 MB limit")
+            total_json_bytes += len(dec)
+            if total_json_bytes > MAX_UPLOAD_BYTES * 2:
+                raise HTTPException(status_code=413, detail="Total upload exceeds 20 MB limit")
+            decoded_json_items.append((dec, item_mime))
+        image_data, mime = decoded_json_items[0]
+        extra_images_raw = decoded_json_items[1:]
         engine = str(payload.get("engine") or "auto").strip().lower() or "auto"
         privacy = str(payload.get("privacy") or "default").strip().lower() or "default"
         xerox = parse_bool(payload.get("xerox_clean"))
         prompt_val = payload.get("prompt")
         prompt = str(prompt_val) if prompt_val is not None else None
         rules = parse_post_rules(payload.get("post_rules"))
-        mime_val = payload.get("mime_type")
-        mime = str(mime_val) if mime_val else None
         model_val = payload.get("model")
         model = str(model_val).strip() if model_val is not None and str(model_val).strip() else None
         language = str(payload.get("language") or "auto").strip().lower() or "auto"
+        preprocess = str(payload.get("preprocess") or "").strip().lower() or (
+            "xerox" if xerox else "auto"
+        )
+        include_boxes = parse_bool(payload.get("include_boxes"))
+        detect_entities = parse_bool(payload.get("detect_entities"))
+        strict_verbatim = parse_bool(payload.get("strict_verbatim"))
+        preset = str(payload.get("preset") or "").strip() or None
+        af_raw = payload.get("allow_fallback")
+        allow_fallback = parse_bool(af_raw) if af_raw is not None else None
+        ar_raw = payload.get("auto_rotate")
+        auto_rotate = parse_bool(ar_raw) if ar_raw is not None else True
+        detect_codes = parse_bool(payload.get("detect_codes"))
+        ignore_regions = triage.parse_ignore_regions(payload.get("ignore_regions"))
+        merge_mode = str(payload.get("merge_mode") or "raw").strip().lower() or "raw"
+        uc_raw = payload.get("use_cache")
+        use_cache = parse_bool(uc_raw) if uc_raw is not None else None
         return {
             "image_data": image_data,
+            "extra_images": extra_images_raw,
             "engine": engine,
             "privacy": privacy,
             "xerox": xerox,
+            "preprocess": preprocess,
             "prompt": prompt,
             "post_rules": rules,
             "mime": mime,
             "model": model,
             "language": language,
+            "include_boxes": include_boxes,
+            "detect_entities": detect_entities,
+            "strict_verbatim": strict_verbatim,
+            "preset": preset,
+            "allow_fallback": allow_fallback,
+            "auto_rotate": auto_rotate,
+            "detect_codes": detect_codes,
+            "ignore_regions": ignore_regions,
+            "merge_mode": merge_mode,
+            "use_cache": use_cache,
         }
 
     raise HTTPException(
@@ -3067,6 +3607,15 @@ def _cache_key(
     local_only: bool,
     model: str | None = None,
     language: str = "auto",
+    preprocess: str = "auto",
+    include_boxes: bool = False,
+    detect_entities: bool = False,
+    strict_verbatim: bool = False,
+    merge_mode: str = "raw",
+    auto_rotate: bool = True,
+    detect_codes: bool = False,
+    ignore_regions: list[list[float]] | None = None,
+    extra_images: list[tuple[bytes, str | None]] | None = None,
 ) -> str:
     meta = {
         "engine": engine,
@@ -3074,6 +3623,15 @@ def _cache_key(
         "language": language or "auto",
         "privacy": privacy,
         "xerox_clean": bool(xerox),
+        "preprocess": preprocess,
+        "include_boxes": bool(include_boxes),
+        "detect_entities": bool(detect_entities),
+        "strict_verbatim": bool(strict_verbatim),
+        "merge_mode": merge_mode or "raw",
+        "auto_rotate": bool(auto_rotate),
+        "detect_codes": bool(detect_codes),
+        "ignore_regions": ignore_regions or [],
+        "extra_count": len(extra_images or []),
         "prompt": prompt or "",
         "post_rules": rules,
         "force_local_only": bool(local_only),
@@ -3087,6 +3645,9 @@ def _cache_key(
     }
     h = hashlib.sha256()
     h.update(image_data)
+    for ex_bytes, _ in extra_images or []:
+        h.update(b"\x01")
+        h.update(ex_bytes)
     h.update(b"\x00")
     h.update(
         json.dumps(meta, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -3096,7 +3657,7 @@ def _cache_key(
 
 def _response_dict(cached_value: dict[str, Any], cached: bool, latency_ms: int) -> dict[str, Any]:
     text = cached_value["text"]
-    return {
+    out: dict[str, Any] = {
         "ok": True,
         "engine_used": cached_value["engine_used"],
         "model_used": cached_value["model_used"],
@@ -3107,18 +3668,26 @@ def _response_dict(cached_value: dict[str, Any], cached: bool, latency_ms: int) 
         "latency_ms": int(latency_ms),
         "routing": cached_value.get("routing") or {},
     }
+    if "boxes" in cached_value:
+        out["boxes"] = cached_value["boxes"]
+    if "entities" in cached_value:
+        out["entities"] = cached_value["entities"]
+    if "codes" in cached_value:
+        out["codes"] = cached_value["codes"]
+    return out
 
 
 @app.post("/ocr")
 async def ocr_route(request: Request):
     t0 = time.perf_counter()
-    _check_auth(request)
+    caller_label = _check_auth(request)
     settings = db.get_settings()
     if settings["pause_public_ocr"]:
         raise HTTPException(status_code=503, detail="Public OCR is temporarily paused")
 
     parsed = await _parse_request(request)
     image_data: bytes = parsed["image_data"]
+    extra_images_raw: list[tuple[bytes, str | None]] = parsed.get("extra_images") or []
     engine: str = parsed["engine"]
     privacy: str = parsed["privacy"]
     xerox: bool = parsed["xerox"]
@@ -3127,6 +3696,49 @@ async def ocr_route(request: Request):
     mime_hint: str | None = parsed["mime"]
     requested_model: str | None = parsed.get("model")
     language: str = str(parsed.get("language") or "auto")
+    preprocess: str = str(parsed.get("preprocess") or ("xerox" if xerox else "auto"))
+    include_boxes: bool = bool(parsed.get("include_boxes"))
+    detect_entities_flag: bool = bool(parsed.get("detect_entities"))
+    strict_verbatim: bool = bool(parsed.get("strict_verbatim"))
+    preset_slug: str | None = parsed.get("preset")
+    allow_fallback: bool | None = parsed.get("allow_fallback")
+    auto_rotate: bool = bool(parsed.get("auto_rotate", True))
+    detect_codes_flag: bool = bool(parsed.get("detect_codes"))
+    ignore_regions: list[list[float]] = parsed.get("ignore_regions") or []
+    merge_mode: str = str(parsed.get("merge_mode") or "raw")
+    use_cache_req: bool | None = parsed.get("use_cache")
+    use_cache: bool = bool(settings.get("cache_enabled", False)) if use_cache_req is None else bool(use_cache_req)
+
+    # Optional server-side named preset (explicit request fields always win)
+    if preset_slug:
+        preset_row = db.get_preset(preset_slug, owner_label=caller_label)
+        if preset_row is None:
+            raise HTTPException(status_code=404, detail=f"Unknown preset: {preset_slug}")
+        pcfg = preset_row.get("config") or {}
+        if prompt is None and pcfg.get("prompt"):
+            prompt = str(pcfg["prompt"])
+        if not rules and isinstance(pcfg.get("post_rules"), dict):
+            rules = parse_post_rules(pcfg["post_rules"])
+        if not strict_verbatim and pcfg.get("strict_verbatim"):
+            strict_verbatim = bool(pcfg["strict_verbatim"])
+        if not include_boxes and pcfg.get("include_boxes"):
+            include_boxes = bool(pcfg["include_boxes"])
+        if not detect_entities_flag and pcfg.get("detect_entities"):
+            detect_entities_flag = bool(pcfg["detect_entities"])
+        if not detect_codes_flag and pcfg.get("detect_codes"):
+            detect_codes_flag = bool(pcfg["detect_codes"])
+        if not ignore_regions and pcfg.get("ignore_regions"):
+            ignore_regions = triage.parse_ignore_regions(pcfg["ignore_regions"])
+        if merge_mode == "raw" and pcfg.get("merge_mode"):
+            merge_mode = str(pcfg["merge_mode"]).strip().lower()
+        if preprocess == "auto" and pcfg.get("preprocess"):
+            preprocess = str(pcfg["preprocess"]).lower()
+        if engine == "auto" and pcfg.get("engine"):
+            engine = str(pcfg["engine"]).strip().lower()
+        if requested_model is None and pcfg.get("model"):
+            requested_model = str(pcfg["model"]).strip()
+        if language == "auto" and pcfg.get("language"):
+            language = str(pcfg["language"]).strip().lower()
 
     if not image_data:
         raise HTTPException(status_code=400, detail="Empty image payload")
@@ -3134,6 +3746,10 @@ async def ocr_route(request: Request):
         raise HTTPException(status_code=413, detail="Upload exceeds 10 MB limit")
     if privacy not in ("default", "local_only"):
         raise HTTPException(status_code=400, detail=f"Unknown privacy mode: {privacy}")
+    if preprocess not in ("auto", "none", "soft", "xerox"):
+        raise HTTPException(status_code=400, detail=f"Unknown preprocess mode: {preprocess}")
+    if merge_mode not in ("raw", "paragraph", "code", "singleline"):
+        raise HTTPException(status_code=400, detail=f"Unknown merge_mode: {merge_mode}")
     if language not in ("auto", "hi", "en", "devanagari"):
         raise HTTPException(status_code=400, detail=f"Unknown language: {language}")
     if language == "devanagari":
@@ -3194,10 +3810,19 @@ async def ocr_route(request: Request):
         local_only,
         model=requested_model,
         language=language,
+        preprocess=preprocess,
+        include_boxes=include_boxes,
+        detect_entities=detect_entities_flag,
+        strict_verbatim=strict_verbatim,
+        merge_mode=merge_mode,
+        auto_rotate=auto_rotate,
+        detect_codes=detect_codes_flag,
+        ignore_regions=ignore_regions,
+        extra_images=extra_images_raw,
     )
 
-    # 0. 5-min RAM cache check (no decode, no upstream call on hit)
-    cached_result = cache.get(ckey)
+    # 0. Optional RAM cache check (disabled by default for fresh execution every time)
+    cached_result = cache.get(ckey) if use_cache else None
     if cached_result is not None:
         latency_ms = int(round((time.perf_counter() - t0) * 1000))
         cached_result["text"]
@@ -3215,38 +3840,137 @@ async def ocr_route(request: Request):
 
     # Decode / validate / downscale via Pillow in memory only.
     try:
-        img = await asyncio.to_thread(decode_and_prepare, image_data, xerox)
+        img = await asyncio.to_thread(decode_and_prepare, image_data, False)
     except BadImageError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
-    custom_prompt = prompt.strip() if isinstance(prompt, str) and prompt.strip() else None
-    prompt_text = build_effective_prompt(settings, custom_prompt)
+    # Auto-orientation (sideways text) + ignore-region masking + optional QR/barcode scan
+    rotated_deg = 0
+    if auto_rotate:
+        img, rotated_deg = await asyncio.to_thread(triage.auto_orient_image, img)
+    ignore_applied = 0
+    if ignore_regions:
+        img, ignore_applied = await asyncio.to_thread(triage.apply_ignore_regions, img, ignore_regions)
+    out_codes: list[dict[str, Any]] | None = None
+    if detect_codes_flag:
+        out_codes = await asyncio.to_thread(triage.detect_codes, img)
+
+    # Pre-flight CV triage & unified preprocessing (applied to BOTH local and cloud models!)
+    triage_info = await asyncio.to_thread(triage.analyze_image_quality, img)
+    if preprocess == "xerox" or xerox:
+        applied_preprocess = "xerox"
+        img = await asyncio.to_thread(triage.xerox_clean_pipeline, img, triage_info["skew_deg"])
+    elif preprocess == "soft":
+        applied_preprocess = "soft"
+        img = await asyncio.to_thread(triage.soft_clean_pipeline, img, triage_info["skew_deg"])
+    elif preprocess == "auto" and triage_info["recommended_preprocess"] == "xerox":
+        applied_preprocess = "auto_xerox"
+        img = await asyncio.to_thread(triage.xerox_clean_pipeline, img, triage_info["skew_deg"])
+    elif preprocess == "auto" and triage_info["recommended_preprocess"] == "soft":
+        applied_preprocess = "auto_soft"
+        img = await asyncio.to_thread(triage.soft_clean_pipeline, img, triage_info["skew_deg"])
+    else:
+        applied_preprocess = "none"
+
     mime = _detect_mime(image_data, mime_hint)
+    cloud_image_data = image_data
+    cloud_mime = mime
+    if applied_preprocess != "none" or rotated_deg != 0 or ignore_applied > 0 or len(image_data) > 1_500_000:
+        cloud_image_data, cloud_mime = await asyncio.to_thread(
+            triage.encode_image_bytes, img, mime_hint
+        )
+
+    cloud_extra_images: list[tuple[bytes, str]] = []
+    extra_pil_images: list[Image.Image] = []
+    for ex_data, ex_mime_hint in extra_images_raw:
+        try:
+            ex_img = await asyncio.to_thread(decode_and_prepare, ex_data, False)
+        except BadImageError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid extra image: {exc}")
+        if auto_rotate:
+            ex_img, _ = await asyncio.to_thread(triage.auto_orient_image, ex_img)
+        extra_pil_images.append(ex_img)
+        ex_mime = _detect_mime(ex_data, ex_mime_hint)
+        if len(ex_data) > 1_500_000:
+            ex_bytes_enc, ex_mime_enc = await asyncio.to_thread(
+                triage.encode_image_bytes, ex_img, ex_mime_hint
+            )
+            cloud_extra_images.append((ex_bytes_enc, ex_mime_enc))
+        else:
+            cloud_extra_images.append((ex_data, ex_mime))
+
+    custom_prompt = prompt.strip() if isinstance(prompt, str) and prompt.strip() else None
+    prompt_text = build_effective_prompt(settings, custom_prompt, strict_verbatim=strict_verbatim)
+    # Only inject Gemini box_2d JSON instruction when single-image, Gemini-eligible, and no custom prompt
+    can_use_gemini_boxes = (
+        include_boxes
+        and not local_only
+        and not cloud_extra_images
+        and custom_prompt is None
+        and (
+            engine in ("auto", "gemini", "gemma")
+            or (requested_model is not None and resolved_provider == "gemini")
+        )
+    )
+    if can_use_gemini_boxes:
+        prompt_text = spatial.build_gemini_boxes_prompt(prompt_text)
 
     result: dict[str, Any] | None = None
-    routing_info: dict[str, Any] = {"mode": "unknown", "reason": ""}
+    routing_info: dict[str, Any] = {
+        "mode": "unknown",
+        "reason": "",
+        "preprocess_applied": applied_preprocess,
+        "image_count": 1 + len(cloud_extra_images),
+        "triage": triage_info,
+    }
     if local_only:
-        # 1. Kill switches / explicit local / privacy local_only -> local only.
         local_lang = choose_local_lang(engine, language, custom_prompt)
         if engine == "local_en":
             local_lang = "en"
+        elif engine == "local" and language == "en":
+            local_lang = "en"
         elif engine == "local":
             local_lang = "hi"
-        routing_info = {
+        routing_info.update({
             "mode": "local_only",
             "reason": f"engine={engine} privacy={privacy} force_local_only={bool(settings['force_local_only'])} language={language}",
-        }
+        })
         result = await local_manager.run_local(img, local_lang)
+        if extra_pil_images:
+            parts_txt = [result.get("text", "")]
+            all_lines = list(result.get("lines") or [])
+            for ex_img in extra_pil_images:
+                ex_res = await local_manager.run_local(ex_img, local_lang)
+                if ex_res.get("text"):
+                    parts_txt.append(ex_res["text"])
+                all_lines.extend(ex_res.get("lines") or [])
+            result["text"] = "\n---\n".join(p for p in parts_txt if p)
+            result["lines"] = all_lines
     elif requested_model is not None:
         # Explicit model request: use exactly that model with all customizations.
         provider = resolved_provider
-        routing_info = {"mode": "explicit_model", "reason": f"requested_model={requested_model}"}
+        routing_info = {
+            "mode": "explicit_model",
+            "reason": f"requested_model={requested_model}",
+            "image_count": 1 + len(cloud_extra_images),
+        }
         try:
             if provider == "gemini":
-                result = await call_gemini_models(image_data, mime, prompt_text, [requested_model])
+                result = await call_gemini_models(
+                    cloud_image_data,
+                    cloud_mime,
+                    prompt_text,
+                    [requested_model],
+                    extra_images=cloud_extra_images,
+                )
             elif provider:
                 result = await call_provider_models(
-                    provider, image_data, mime, prompt_text, model=requested_model
+                    provider,
+                    cloud_image_data,
+                    cloud_mime,
+                    prompt_text,
+                    model=requested_model,
+                    extra_images=cloud_extra_images,
                 )
             else:
                 raise HTTPException(status_code=400, detail=f"Unknown model: {requested_model}")
@@ -3262,12 +3986,20 @@ async def ocr_route(request: Request):
             "reason": route["reason"],
             "model_order": models,
             "secondary_model": secondary_model,
+            "image_count": 1 + len(cloud_extra_images),
             "local_lang": choose_local_lang("auto", language, custom_prompt),
         }
         last_detail = ""
         for model in models:
             try:
-                result = await call_routed_model(model, image_data, mime, prompt_text, settings)
+                result = await call_routed_model(
+                    model,
+                    cloud_image_data,
+                    cloud_mime,
+                    prompt_text,
+                    settings,
+                    extra_images=cloud_extra_images,
+                )
                 break
             except CloudError as exc:
                 last_detail = exc.detail
@@ -3276,10 +4008,11 @@ async def ocr_route(request: Request):
             try:
                 result = await call_routed_model(
                     secondary_model,
-                    image_data,
-                    mime,
+                    cloud_image_data,
+                    cloud_mime,
                     prompt_text,
                     settings,
+                    extra_images=cloud_extra_images,
                 )
             except CloudError as exc:
                 last_detail = exc.detail
@@ -3291,7 +4024,11 @@ async def ocr_route(request: Request):
             routing_info["local_lang"] = local_lang
             if last_detail:
                 routing_info["fallback_reason"] = last_detail
-            result = await local_manager.run_local(img, local_lang)
+            try:
+                result = await local_manager.run_local(img, local_lang)
+            except HTTPException as exc:
+                msg = f"All cloud models failed ({last_detail or 'no enabled keys'}); {exc.detail}"
+                raise HTTPException(status_code=503, detail=msg)
     elif engine in ("gemini", "gemma"):
         if engine == "gemini":
             models = [
@@ -3306,33 +4043,78 @@ async def ocr_route(request: Request):
             "mode": "explicit_provider",
             "reason": f"engine={engine}",
             "model_order": models,
+            "image_count": 1 + len(cloud_extra_images),
         }
         try:
-            result = await call_gemini_models(image_data, mime, prompt_text, models)
+            result = await call_gemini_models(
+                cloud_image_data,
+                cloud_mime,
+                prompt_text,
+                models,
+                extra_images=cloud_extra_images,
+            )
         except CloudError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+            if allow_fallback:
+                local_lang = choose_local_lang("auto", language, custom_prompt)
+                routing_info["fallback_reason"] = exc.detail
+                result = await local_manager.run_local(img, local_lang)
+            else:
+                raise HTTPException(status_code=exc.status_code, detail=exc.detail)
     elif engine in enabled_provider_slugs:
         model = settings.get("secondary_model") or settings.get("nvidia_model")
         routing_info = {
             "mode": "explicit_provider",
             "reason": f"engine={engine}",
             "secondary_model": model,
+            "image_count": 1 + len(cloud_extra_images),
         }
         if engine == "nvidia":
             routing_info["nvidia_model"] = model
         try:
-            result = await call_provider_models(engine, image_data, mime, prompt_text, model=model)
+            result = await call_provider_models(
+                engine,
+                cloud_image_data,
+                cloud_mime,
+                prompt_text,
+                model=model,
+                extra_images=cloud_extra_images,
+            )
         except CloudError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+            if allow_fallback:
+                local_lang = choose_local_lang("auto", language, custom_prompt)
+                routing_info["fallback_reason"] = exc.detail
+                result = await local_manager.run_local(img, local_lang)
+            else:
+                raise HTTPException(status_code=exc.status_code, detail=exc.detail)
     else:  # defensive; should be unreachable
         raise HTTPException(status_code=400, detail=f"Unknown engine: {engine}")
 
-    # 3. Deterministic post_rules engine
-    result["text"] = await apply_post_rules(result.get("text", ""), rules, result)
-    result.pop("lines", None)
+    # 3. Spatial boxes (Live Text) + deterministic post_rules + entity detectors
+    raw_lines = result.pop("lines", None) or []
+    raw_text = result.get("text", "")
+    out_boxes: list[dict[str, Any]] = []
+    if include_boxes:
+        if result.get("provider") == "gemini" and custom_prompt is None and not local_only:
+            parsed_txt, parsed_boxes = spatial.parse_gemini_boxes_response(raw_text)
+            if parsed_boxes:
+                raw_text = parsed_txt
+                out_boxes = parsed_boxes
+        if not out_boxes and raw_lines:
+            out_boxes = spatial.normalize_lines_to_boxes(raw_lines, img.width, img.height)
+    if merge_mode != "raw":
+        raw_text = spatial.merge_text_from_boxes(out_boxes, raw_text, merge_mode)
+    result["text"] = await apply_post_rules(raw_text, rules, result)
+    out_entities = (
+        spatial.detect_entities(result["text"], out_boxes) if detect_entities_flag else None
+    )
+    routing_info.setdefault("preprocess_applied", applied_preprocess)
+    routing_info.setdefault("rotated_deg", rotated_deg)
+    routing_info.setdefault("ignore_regions_applied", ignore_applied)
+    routing_info.setdefault("merge_mode", merge_mode)
+    routing_info.setdefault("triage", triage_info)
 
     latency_ms = int(round((time.perf_counter() - t0) * 1000))
-    stored = {
+    stored: dict[str, Any] = {
         "engine_used": result["engine_used"],
         "model_used": result["model_used"],
         "key_label": result.get("key_label") or "local",
@@ -3341,7 +4123,14 @@ async def ocr_route(request: Request):
         "text": result["text"],
         "routing": routing_info,
     }
-    cache.set(ckey, stored)
+    if include_boxes:
+        stored["boxes"] = out_boxes
+    if out_entities is not None:
+        stored["entities"] = out_entities
+    if out_codes is not None:
+        stored["codes"] = out_codes
+    if use_cache:
+        cache.set(ckey, stored)
     db.record_stat(stored["provider"], stored["model_used"], latency_ms, cached=False)
     log.info(
         "OCR ok engine_used=%s model=%s key_label=%s latency_ms=%d chars=%d rss_mb=%.1f cache_count=%d",
@@ -3475,7 +4264,6 @@ async def admin_login(request: Request):
 
     _login_note_success(ip)
     token = make_session_token()
-    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
     resp = JSONResponse(content={"ok": True, "expires_in": ADMIN_SESSION_TTL_SEC})
     resp.set_cookie(
         key=COOKIE_NAME,
@@ -3483,7 +4271,7 @@ async def admin_login(request: Request):
         max_age=ADMIN_SESSION_TTL_SEC,
         httponly=True,
         samesite="strict",
-        secure=(proto == "https"),
+        secure=_is_https_request(request),
         path="/",
     )
     return resp
@@ -3491,6 +4279,9 @@ async def admin_login(request: Request):
 
 @app.post("/admin/api/logout")
 async def admin_logout(request: Request):
+    sid = _extract_session_sid(request.cookies.get(COOKIE_NAME))
+    if sid:
+        db.revoke_admin_session(sid)
     resp = JSONResponse(content={"ok": True})
     resp.delete_cookie(COOKIE_NAME, path="/")
     return resp
@@ -3562,8 +4353,9 @@ async def admin_add_provider(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="slug must be 1-50 chars: a-z, 0-9, '-', '_'")
     if kind not in ("gemini", "openai"):
         raise HTTPException(status_code=400, detail="kind must be 'gemini' or 'openai'")
-    if not BASE_URL_RE.fullmatch(base_url):
-        raise HTTPException(status_code=400, detail="base_url must be a valid http(s) URL")
+    ok_url, url_err = security_utils.validate_provider_base_url(base_url)
+    if not ok_url:
+        raise HTTPException(status_code=400, detail=url_err)
     if not isinstance(enabled, bool):
         raise HTTPException(status_code=400, detail="enabled must be a boolean")
     if db.get_provider(slug):
@@ -3580,8 +4372,9 @@ async def admin_update_provider(slug: str, request: Request) -> dict[str, Any]:
     updates: dict[str, Any] = {}
     if "base_url" in data:
         base_url = str(data["base_url"] or "").strip().rstrip("/")
-        if not BASE_URL_RE.fullmatch(base_url):
-            raise HTTPException(status_code=400, detail="base_url must be a valid http(s) URL")
+        ok_url, url_err = security_utils.validate_provider_base_url(base_url)
+        if not ok_url:
+            raise HTTPException(status_code=400, detail=url_err)
         updates["base_url"] = base_url
     if "enabled" in data:
         if not isinstance(data["enabled"], bool):
@@ -3688,7 +4481,7 @@ async def _live_test_gemini(key: str) -> tuple[bool, int, str]:
         "generationConfig": {"temperature": 0},
     }
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=8.0)) as client:
+        async with _http_session() as client:
             resp = await client.post(url, params={"key": key}, json=payload)
     except httpx.HTTPError as exc:
         return False, 0, f"{type(exc).__name__}: {exc}"
@@ -3712,7 +4505,7 @@ async def _live_test_nvidia(key: str) -> tuple[bool, int, str]:
     }
     headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=8.0)) as client:
+        async with _http_session() as client:
             resp = await client.post(url, headers=headers, json=payload)
     except httpx.HTTPError as exc:
         return False, 0, f"{type(exc).__name__}: {exc}"
@@ -3731,7 +4524,7 @@ async def _live_test_openai(provider_slug: str, key: str, model: str) -> tuple[b
     if provider_slug == "openrouter":
         headers["X-Title"] = "OCR Router"
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=8.0)) as client:
+        async with _http_session() as client:
             resp = await client.get(_openai_models_url(base), headers=headers)
             if resp.status_code == 200:
                 return True, 200, "OK"
@@ -3802,12 +4595,24 @@ async def admin_update_settings(request: Request) -> dict[str, Any]:
     require_admin(request)
     data = await _admin_json(request)
     updates: dict[str, Any] = {}
-    for field in ("pause_public_ocr", "force_local_only", "smart_routing"):
+    for field in (
+        "pause_public_ocr",
+        "force_local_only",
+        "smart_routing",
+        "cache_enabled",
+        "local_en_enabled",
+        "local_hi_enabled",
+    ):
         if field in data:
             val = data[field]
             if not isinstance(val, bool):
                 raise HTTPException(status_code=400, detail=f"{field} must be a boolean")
             updates[field] = val
+    if "default_local_lang" in data:
+        dl_val = str(data["default_local_lang"] or "").strip().lower()
+        if dl_val not in ("en", "hi"):
+            raise HTTPException(status_code=400, detail="default_local_lang must be 'en' or 'hi'")
+        updates["default_local_lang"] = dl_val
     if "small_crop_max_pixels" in data:
         val = data["small_crop_max_pixels"]
         if isinstance(val, bool) or not isinstance(val, (int, float)):
@@ -3874,6 +4679,10 @@ async def admin_update_settings(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="No supported settings fields")
     db.update_settings(updates)
     log.info("Admin updated settings: %s", ", ".join(sorted(updates.keys())))
+    if "local_en_enabled" in updates and not updates["local_en_enabled"]:
+        local_manager._unload_sync("local_en", "disabled_in_settings")
+    if "local_hi_enabled" in updates and not updates["local_hi_enabled"]:
+        local_manager._unload_sync("local", "disabled_in_settings")
     return {"ok": True, "settings": db.get_settings()}
 
 
@@ -3948,6 +4757,39 @@ async def admin_delete_user_key(key_id: int, request: Request) -> dict[str, Any]
         raise HTTPException(status_code=404, detail="User key not found")
     log.info("Admin deleted user key id=%s", key_id)
     return {"ok": True, "deleted": key_id}
+
+
+PRESET_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,49}$")
+
+
+@app.get("/admin/api/presets")
+async def admin_list_presets(request: Request) -> dict[str, Any]:
+    require_admin(request)
+    return {"ok": True, "presets": db.list_presets()}
+
+
+@app.put("/admin/api/presets/{slug}")
+async def admin_upsert_preset(slug: str, request: Request) -> dict[str, Any]:
+    require_admin(request)
+    clean_slug = slug.strip().lower()
+    if not PRESET_SLUG_RE.fullmatch(clean_slug):
+        raise HTTPException(status_code=400, detail="Invalid preset slug (a-z, 0-9, -, _)")
+    data = await _admin_json(request)
+    name = str(data.get("name") or clean_slug).strip()[:80]
+    cfg = data.get("config")
+    if not isinstance(cfg, dict):
+        raise HTTPException(status_code=400, detail="config must be a JSON object")
+    shared = parse_bool(data.get("shared")) if "shared" in data else True
+    row = db.upsert_preset(clean_slug, name, cfg, owner_label="", is_shared=shared, allow_override_other=True)
+    return {"ok": True, "preset": row}
+
+
+@app.delete("/admin/api/presets/{slug}")
+async def admin_delete_preset(slug: str, request: Request) -> dict[str, Any]:
+    require_admin(request)
+    if not db.delete_preset(slug.strip().lower()):
+        raise HTTPException(status_code=404, detail="Preset not found")
+    return {"ok": True, "deleted": slug}
 
 
 @app.post("/admin/api/cache/clear")

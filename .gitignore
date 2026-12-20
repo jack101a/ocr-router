@@ -1,11 +1,33 @@
 # --- Secrets & local state (never commit) ---
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
 router.db
 router.db-journal
+router.db-wal
+router.db-shm
+*.db
+*.sqlite
+*.sqlite3
 *.pid
+*.log
 .spool/
 logs/
 backups/
+
+# --- OS / IDE / tool artifacts ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.metadata.json
+*.tmp
+*.bak
+*.old
 
 # --- Python ---
 __pycache__/
@@ -13,9 +35,13 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
+.coverage
+htmlcov/
+coverage.xml
 
 # --- Heavy runtime assets (rebuildable locally; see README.md) ---
 venv/
+.venv/
 bin/
 python/
 models/

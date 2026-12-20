@@ -18,11 +18,14 @@ X-API-Key: <your-client-key>
 
 Issue or manage client keys in the Admin UI → **API Keys → Issue Client Key**.
 
-## Health check
+## Health check & Capabilities
 
 ```bash
 curl http://127.0.0.1:8787/health
+curl -H "X-API-Key: $OCR_CLIENT_KEY" http://127.0.0.1:8787/capabilities
 ```
+
+`GET /capabilities` returns available engines, providers, languages, preprocess modes, merge modes, `post_rules`, saved presets, and server defaults so any client can configure itself dynamically.
 
 ## OCR endpoint
 
@@ -69,7 +72,18 @@ curl -X POST http://127.0.0.1:8787/ocr \
 | `model` | string | auto | Force a model, e.g. `ppocr_v5_devanagari`, `ppocr_v5_en`, `gemini-3.5-flash-lite`, `nvidia/nemotron-ocr-v2`, `mistral-ocr-latest` |
 | `language` | string | `auto` | `auto`, `hi`, `en`, or `devanagari` |
 | `privacy` | string | `default` | `local_only` prevents cloud calls |
-| `xerox_clean` | boolean | `false` | Applies document cleanup before OCR |
+| `xerox_clean` | boolean | `false` | Legacy alias for `preprocess=xerox` |
+| `preprocess` | string | `auto` | `auto`, `none`, `soft` (CLAHE/deskew), or `xerox` (aggressive B&W clean) |
+| `strict_verbatim` | boolean | `false` | Enforces exact verbatim transcription with zero rephrasing |
+| `include_boxes` | boolean | `false` | Returns normalized `[0..1000]` `boxes` (`[ymin, xmin, ymax, xmax]`) for Live Text overlays |
+| `detect_entities` | boolean | `false` | Detects Indian KYC/action entities (`Aadhaar`, `PAN`, `IFSC`, `GSTIN`, `UPI`, `Phone`, `Email`, `PIN`, `Amt`, `Date`, `RC`, `DL`, `URL`) |
+| `preset` | string | none | Optional server-saved preset slug; explicit request fields always override preset values |
+| `allow_fallback` | boolean | `true` | Set `false` to fail instead of falling back when forcing a specific engine/model |
+| `auto_rotate` | boolean | `true` | Auto-straighten sideways/EXIF-rotated captures before OCR |
+| `detect_codes` | boolean | `false` | Decode QR codes (and barcodes when supported) and return `codes[]` |
+| `ignore_regions` | array/JSON | `[]` | Normalized `[ymin, xmin, ymax, xmax]` boxes (`0..1000` or `0..1`) masked white before OCR |
+| `merge_mode` | string | `raw` | Reconstruct text as `raw`, `paragraph`, `code`, or `singleline` |
+| `use_cache` | boolean | `false` | Runs fresh every time by default; set `true` to allow 5-min RAM cache hits |
 | `prompt` | string | server default | Custom instruction for cloud models |
 | `post_rules` | object/string | `{}` | Optional text cleanup rules |
 
@@ -78,7 +92,11 @@ curl -X POST http://127.0.0.1:8787/ocr \
 ```json
 {
   "strip_special": false,
+  "strip_punctuation": false,
+  "digits_only": false,
   "uppercase": false,
+  "lowercase": false,
+  "titlecase": false,
   "singleline": false,
   "abbreviate_address": false,
   "max_chars": 500

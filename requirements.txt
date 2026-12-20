@@ -13,3 +13,5 @@ rapidocr==3.10.1
 pillow==13.0.0
 opencv-python-headless==5.1.0.95
 requests==2.34.2
+# Optional (recommended): encrypts stored provider API keys at rest (enc:v1:)
+cryptography>=42.0.0
