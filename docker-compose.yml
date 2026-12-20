@@ -29,7 +29,7 @@ services:
       # Optional: mount host PP-OCRv5 ONNX files if using lazy Paddle fallback:
       # - ./models:/app/models:ro
     tmpfs:
-      - /app/.spool:rw,noexec,nosuid,size=192m
+      - /app/.spool:rw,noexec,nosuid,size=192m,uid=10001,gid=10001,mode=0700
       - /tmp:rw,noexec,nosuid,size=64m
     # No public host port exposed. Uncomment ONLY for local debugging:
     # ports:
