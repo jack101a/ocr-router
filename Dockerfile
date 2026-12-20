@@ -13,16 +13,20 @@ WORKDIR /build
 
 COPY requirements.txt pyproject.toml ./
 COPY src ./src
+COPY scripts/fetch_paddle_models.py ./scripts/fetch_paddle_models.py
 RUN pip install --prefix=/install -r requirements.txt \
     && pip install --prefix=/install --no-deps .
 
-# Pre-fetch Indra OCR (default local engine) weights into the image layer.
+# Pre-fetch Indra OCR (default) + PP-OCRv5 EN/Devanagari (lazy fallback) weights.
 # Kept separate from /app/data so image updates refresh models cleanly.
 ARG PREFETCH_INDRA=true
 ARG INDRA_VARIANT=default
-RUN mkdir -p /opt/hf-cache && if [ "$PREFETCH_INDRA" = "true" ]; then \
+ARG PREFETCH_PADDLE=true
+RUN mkdir -p /opt/hf-cache /opt/models && if [ "$PREFETCH_INDRA" = "true" ]; then \
       PYTHONPATH=/install/lib/python3.11/site-packages python -c \
       "import indra_ocr; indra_ocr.load(threads=1, variant='${INDRA_VARIANT}'); print('Indra weights cached')"; \
+    fi && if [ "$PREFETCH_PADDLE" = "true" ]; then \
+      python scripts/fetch_paddle_models.py /opt/models; \
     fi
 
 
@@ -54,6 +58,7 @@ RUN useradd -r -u 10001 -m appuser \
 
 COPY --from=builder /install /usr/local
 COPY --from=builder /opt/hf-cache /opt/hf-cache
+COPY --from=builder /opt/models /app/models
 COPY --chown=appuser:appuser pyproject.toml README.md ./
 COPY --chown=appuser:appuser src ./src
 
