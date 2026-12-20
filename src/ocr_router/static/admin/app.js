@@ -431,10 +431,16 @@ function switchTab(tab, updateHash = true) {
   for (const t of TABS) {
     const panel = $("p-" + t);
     const nav = $("nav-" + t);
+    const mnav = $("mnav-" + t);
     panel.classList.toggle("active", t === next);
     nav.classList.toggle("active", t === next);
+    if (mnav) mnav.classList.toggle("active", t === next);
     if (t === next) nav.setAttribute("aria-current", "page");
     else nav.removeAttribute("aria-current");
+    if (mnav) {
+      if (t === next) mnav.setAttribute("aria-current", "page");
+      else mnav.removeAttribute("aria-current");
+    }
   }
   $("crumb-title").textContent = TAB_TITLES[next] || next;
   if (updateHash && location.hash !== "#" + next) {
@@ -640,27 +646,92 @@ function renderOverview() {
   $("overview-updated").textContent = "Refreshed " + new Date().toLocaleTimeString() +
     (h.local_time_ist ? " · Server " + h.local_time_ist : "");
 
-  // Host Runtime (Beszel-style meters)
-  $("host-uptime-desc").textContent = "Uptime " + fmtUptime(h.uptime_s) + " · ONNX threads: " + (h.onnx_threads ?? "—");
+  // Host Runtime (Live RAM + Worker RSS + IST Warm Window)
+  $("host-uptime-desc").textContent = "Uptime " + fmtUptime(h.uptime_s) + " · Threads: " + (h.onnx_threads ?? 1) + " · Live 4s";
   const sand = $("sandbox-pill");
   sand.textContent = h.sandboxed ? "Sandboxed" : "Unsandboxed";
   sand.className = "pill " + (h.sandboxed ? "green" : "amber");
 
-  const rss = Number(h.rss_mb);
-  $("rss-val").textContent = Number.isFinite(rss) ? rss + " MB" : "—";
-  $("rss-bar").style.width = Number.isFinite(rss) ? Math.min(100, Math.max(4, Math.round((rss / 700) * 100))) + "%" : "0%";
+  const warmPill = $("warm-pill");
+  if (warmPill) {
+    const warmOn = !!h.warm_hours_active;
+    const win = h.warm_window_ist || "10:00-20:00";
+    warmPill.textContent = warmOn ? "Warm " + win + " IST" : "Off-hours (30m idle)";
+    warmPill.className = "pill " + (warmOn ? "green" : "amber");
+  }
 
-  const load = Number(h.load_5m);
-  $("load-val").textContent = Number.isFinite(load) ? load.toFixed(2) : "—";
-  $("load-bar").style.width = Number.isFinite(load) ? Math.min(100, Math.max(4, Math.round((load / 4) * 100))) + "%" : "0%";
+  const totalRam = Number(h.total_ram_mb);
+  const usedRam = Number(h.used_ram_mb);
+  const availRam = Number(h.available_ram_mb);
+  const usedPct = Number(h.used_ram_pct);
+  const hostRamVal = $("host-ram-val");
+  const hostRamBar = $("host-ram-bar");
+  if (hostRamVal && hostRamBar) {
+    if (Number.isFinite(totalRam) && totalRam > 0 && Number.isFinite(usedRam)) {
+      hostRamVal.textContent = Math.round(usedRam) + " / " + Math.round(totalRam) + " MB (" + usedPct.toFixed(0) + "%)";
+      const pct = Math.min(100, Math.max(2, Math.round(usedPct)));
+      hostRamBar.style.width = pct + "%";
+      hostRamBar.className = "meter-fill " + (pct >= 85 ? "crit" : pct >= 68 ? "warn" : "ok");
+    } else {
+      hostRamVal.textContent = "—";
+      hostRamBar.style.width = "0%";
+      hostRamBar.className = "meter-fill";
+    }
+  }
+  const availVal = $("avail-ram-val");
+  if (availVal) {
+    availVal.textContent = Number.isFinite(availRam) ? Math.round(availRam) + " MB free" : "—";
+  }
+
+  const wrss = Number(h.worker_rss_mb);
+  const wrssVal = $("worker-rss-val");
+  const wrssBar = $("worker-rss-bar");
+  const loaded = new Set((h.loaded_engines || []).filter(isLocalEngine));
+  if (wrssVal && wrssBar) {
+    const activeName = loaded.size ? Array.from(loaded).join(", ") : "";
+    wrssVal.textContent = (Number.isFinite(wrss) && wrss > 0)
+      ? wrss.toFixed(1) + " MB" + (activeName ? " (" + activeName + ")" : "")
+      : "0 MB (unloaded)";
+    wrssBar.style.width = (Number.isFinite(wrss) && wrss > 0)
+      ? Math.min(100, Math.max(4, Math.round((wrss / 750) * 100))) + "%"
+      : "0%";
+  }
+  const unloadBtn = $("unload-worker-btn");
+  if (unloadBtn) unloadBtn.disabled = loaded.size === 0;
+
+  const rss = Number(h.rss_mb);
+  $("rss-val").textContent = Number.isFinite(rss) ? rss.toFixed(1) + " MB" : "—";
+  $("rss-bar").style.width = Number.isFinite(rss) ? Math.min(100, Math.max(4, Math.round((rss / 500) * 100))) + "%" : "0%";
+
+  const load1 = Number(h.load_1m);
+  const load5 = Number(h.load_5m);
+  const loadTxt = (Number.isFinite(load1) ? load1.toFixed(2) : "—") + " / " + (Number.isFinite(load5) ? load5.toFixed(2) : "—");
+  $("load-val").textContent = loadTxt;
+  $("load-bar").style.width = Number.isFinite(load5) ? Math.min(100, Math.max(4, Math.round((load5 / 4) * 100))) + "%" : "0%";
 
   const cacheCnt = Number(h.cache_count) || 0;
   $("ram-val").textContent = cacheCnt + " cached";
-  $("ram-bar").style.width = cacheCnt ? Math.min(100, Math.max(6, Math.round((cacheCnt / 500) * 100))) + "%" : "0%";
+
+  const setEngPill = (id, enabled, key, fallbackText) => {
+    const p = $(id);
+    if (!p) return;
+    if (loaded.has(key)) {
+      p.textContent = "loaded";
+      p.className = "pill green";
+    } else if (!enabled) {
+      p.textContent = "disabled";
+      p.className = "pill red";
+    } else {
+      p.textContent = fallbackText;
+      p.className = "pill";
+    }
+  };
+  setEngPill("eng-status-indra", h.indra_enabled !== false, "indra", "enabled");
+  setEngPill("eng-status-local-en", h.local_en_enabled !== false, "local_en", "lazy fallback");
+  setEngPill("eng-status-local-hi", h.local_hi_enabled !== false, "local", "lazy fallback");
 
   const engBox = $("engine-badges");
   engBox.textContent = "";
-  const loaded = new Set((h.loaded_engines || []).filter(isLocalEngine));
   const avail = localEngineNames(h);
   const allEng = Array.from(new Set([...avail, ...loaded]));
   if (!allEng.length) {
@@ -728,6 +799,7 @@ function readRoutingForm() {
   return {
     system_prompt: $("system-prompt").value,
     smart_routing: state.smartRouting,
+    indra_enabled: state.indraEnabled,
     local_en_enabled: state.localEnEnabled,
     local_hi_enabled: state.localHiEnabled,
     default_local_lang: $("default-local-lang").value || "en",
@@ -901,6 +973,12 @@ function fillRoutingForm(s) {
   state.smartRouting = !!s.smart_routing;
   $("smart-routing-toggle").classList.toggle("on", state.smartRouting);
   $("smart-routing-toggle").setAttribute("aria-pressed", String(state.smartRouting));
+
+  state.indraEnabled = s.indra_enabled !== false;
+  if ($("indra-toggle")) {
+    $("indra-toggle").classList.toggle("on", state.indraEnabled);
+    $("indra-toggle").setAttribute("aria-pressed", String(state.indraEnabled));
+  }
 
   state.localEnEnabled = s.local_en_enabled !== false;
   $("local-en-toggle").classList.toggle("on", state.localEnEnabled);
@@ -1306,6 +1384,30 @@ document.addEventListener("DOMContentLoaded", () => {
   // Navigation & Drawers
   for (const t of TABS) {
     $("nav-" + t).addEventListener("click", () => switchTab(t));
+    const mnav = $("mnav-" + t);
+    if (mnav) mnav.addEventListener("click", () => switchTab(t));
+  }
+  const unloadBtn = $("unload-worker-btn");
+  if (unloadBtn) {
+    unloadBtn.addEventListener("click", async () => {
+      unloadBtn.disabled = true;
+      try {
+        const res = await api("POST", "/admin/api/worker/unload", {});
+        showMessage(res.stopped ? "Local worker unloaded; RAM freed." : "No worker currently loaded.");
+        await loadOverview();
+      } catch (err) {
+        showMessage("Unload failed: " + err.message, "err");
+      }
+    });
+  }
+  // Live resource meter polling (paused when tab is hidden or not on overview)
+  if (!window.__ocrMeterTimer) {
+    window.__ocrMeterTimer = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      if (state.tab !== "overview") return;
+      if ($("app-shell").classList.contains("hidden")) return;
+      loadOverview().catch(() => {});
+    }, 4000);
   }
   $("goto-routing-btn").addEventListener("click", () => switchTab("routing"));
   $("menu-btn").addEventListener("click", () => {
@@ -1429,6 +1531,15 @@ document.addEventListener("DOMContentLoaded", () => {
     $("smart-routing-toggle").setAttribute("aria-pressed", String(state.smartRouting));
     setDirtyRouting(true);
   });
+
+  if ($("indra-toggle")) {
+    $("indra-toggle").addEventListener("click", () => {
+      state.indraEnabled = !state.indraEnabled;
+      $("indra-toggle").classList.toggle("on", state.indraEnabled);
+      $("indra-toggle").setAttribute("aria-pressed", String(state.indraEnabled));
+      setDirtyRouting(true);
+    });
+  }
 
   $("local-en-toggle").addEventListener("click", () => {
     state.localEnEnabled = !state.localEnEnabled;

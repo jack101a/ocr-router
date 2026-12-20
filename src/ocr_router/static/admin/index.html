@@ -274,12 +274,31 @@ tr:last-child td{border-bottom:none}
 .toast.err{background:var(--red);color:#fff}
 .toast.warn{background:#b45309;color:#fff}
 
+/* Mobile bottom nav & live resource meter helpers */
+.mobile-nav{display:none;position:fixed;left:0;right:0;bottom:0;z-index:44;background:var(--surface);border-top:1px solid var(--border);padding:4px 6px calc(4px + env(safe-area-inset-bottom,0px));justify-content:space-around;gap:2px}
+.mnav-btn{flex:1;min-height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:8px;font-size:10.5px;font-weight:500;color:var(--text-muted);padding:4px 2px}
+.mnav-btn svg{width:18px;height:18px}
+.mnav-btn.active{color:var(--text);background:var(--surface-2);font-weight:600}
+.meter-fill.warn{background:var(--amber)}
+.meter-fill.crit{background:var(--red)}
+.meter-fill.ok{background:var(--green)}
+.live-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--green);margin-right:5px;vertical-align:middle}
+.meter-subgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:8px 0 4px;border-top:1px solid var(--border)}
+.meter-stat{background:var(--surface-2);border-radius:7px;padding:8px 10px}
+.meter-stat-k{font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.04em}
+.meter-stat-v{font-family:var(--mono);font-size:13px;font-weight:600;margin-top:2px}
+
 @media(max-width:860px){
   .sidebar{position:fixed;left:0;top:0;bottom:0;z-index:48;transform:translateX(-100%);visibility:hidden;transition:transform .2s ease,visibility .2s}
   .sidebar.open{transform:translateX(0);visibility:visible}
   .menu-btn{display:inline-flex}
   .two-col{grid-template-columns:1fr}
   .kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:768px){
+  .mobile-nav{display:flex}
+  .content{padding-bottom:calc(74px + env(safe-area-inset-bottom,0px))}
+  .toast{bottom:calc(72px + env(safe-area-inset-bottom,0px))}
 }
 @media(max-width:700px){
   #stats-table thead{display:none}
@@ -465,27 +484,47 @@ tr:last-child td{border-bottom:none}
           <div class="card">
             <div class="card-head">
               <div>
-                <div class="card-title">Host Runtime</div>
+                <div class="card-title"><span class="live-dot" aria-hidden="true"></span>Host Runtime &amp; Live RAM</div>
                 <div class="card-desc" id="host-uptime-desc">—</div>
               </div>
-              <span class="pill" id="sandbox-pill">—</span>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                <span class="pill" id="warm-pill">—</span>
+                <span class="pill" id="sandbox-pill">—</span>
+              </div>
             </div>
             <div class="card-p meter-list">
               <div class="meter-row">
-                <div class="meter-top"><span>Memory (RSS)</span><span id="rss-val">—</span></div>
+                <div class="meter-top"><span>Host RAM Used</span><span id="host-ram-val">—</span></div>
+                <div class="meter-track"><div class="meter-fill" id="host-ram-bar" style="width:0%"></div></div>
+              </div>
+              <div class="meter-row">
+                <div class="meter-top"><span>Active Worker RSS</span><span id="worker-rss-val">—</span></div>
+                <div class="meter-track"><div class="meter-fill" id="worker-rss-bar" style="width:0%"></div></div>
+              </div>
+              <div class="meter-row">
+                <div class="meter-top"><span>Gateway RSS</span><span id="rss-val">—</span></div>
                 <div class="meter-track"><div class="meter-fill" id="rss-bar" style="width:0%"></div></div>
               </div>
               <div class="meter-row">
-                <div class="meter-top"><span>5-Minute Load</span><span id="load-val">—</span></div>
+                <div class="meter-top"><span>CPU Load (1m / 5m)</span><span id="load-val">—</span></div>
                 <div class="meter-track"><div class="meter-fill" id="load-bar" style="width:0%"></div></div>
               </div>
-              <div class="meter-row">
-                <div class="meter-top"><span>RAM Cache Entries</span><span id="ram-val">—</span></div>
-                <div class="meter-track"><div class="meter-fill" id="ram-bar" style="width:0%"></div></div>
+              <div class="meter-subgrid">
+                <div class="meter-stat">
+                  <div class="meter-stat-k">RAM Cache</div>
+                  <div class="meter-stat-v" id="ram-val">—</div>
+                </div>
+                <div class="meter-stat">
+                  <div class="meter-stat-k">Available Host RAM</div>
+                  <div class="meter-stat-v" id="avail-ram-val">—</div>
+                </div>
               </div>
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border)">
-                <span style="font-size:12px;color:var(--text-muted)">Local engines</span>
-                <div id="engine-badges" style="display:flex;gap:5px;flex-wrap:wrap"></div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <span style="font-size:12px;color:var(--text-muted)">Local engines</span>
+                  <div id="engine-badges" style="display:flex;gap:5px;flex-wrap:wrap"></div>
+                </div>
+                <button class="btn btn-sm" id="unload-worker-btn" type="button">Unload Worker</button>
               </div>
             </div>
           </div>
@@ -570,8 +609,16 @@ tr:last-child td{border-bottom:none}
 
               <div class="switch-row">
                 <div>
+                  <div style="font-size:13px;font-weight:500">Enable Indra OCR (Default · 1 CPU)</div>
+                  <div style="font-size:12px;color:var(--text-muted)">Fast unified Hindi + English local engine (~500–600 MB worker RSS when active). Disabling unloads worker immediately.</div>
+                </div>
+                <button type="button" class="switch" id="indra-toggle" aria-pressed="true" aria-label="Enable Indra OCR"></button>
+              </div>
+
+              <div class="switch-row">
+                <div>
                   <div style="font-size:13px;font-weight:500">Enable Local English (ppocr_v5_en)</div>
-                  <div style="font-size:12px;color:var(--text-muted)">Allow English-only offline PaddleOCR v5</div>
+                  <div style="font-size:12px;color:var(--text-muted)">Lazy offline PaddleOCR v5 English fallback (~210 MB worker RSS)</div>
                 </div>
                 <button type="button" class="switch" id="local-en-toggle" aria-pressed="true" aria-label="Enable local English"></button>
               </div>
@@ -579,7 +626,7 @@ tr:last-child td{border-bottom:none}
               <div class="switch-row">
                 <div>
                   <div style="font-size:13px;font-weight:500">Enable Local Hindi (ppocr_v5_devanagari)</div>
-                  <div style="font-size:12px;color:var(--text-muted)">Load Devanagari + English model on-demand (unloading frees RAM when disabled)</div>
+                  <div style="font-size:12px;color:var(--text-muted)">Lazy offline Devanagari + English fallback (unloading frees RAM immediately)</div>
                 </div>
                 <button type="button" class="switch" id="local-hi-toggle" aria-pressed="true" aria-label="Enable local Hindi"></button>
               </div>
@@ -590,24 +637,31 @@ tr:last-child td{border-bottom:none}
           <div class="card">
             <div class="card-head">
               <div>
-                <div class="card-title">Local Engines</div>
-                <div class="card-desc">Always available offline fallbacks</div>
+                <div class="card-title">Local Engines (Single-Worker Subprocess)</div>
+                <div class="card-desc">At most 1 local worker runs at a time · Warm 10:00–20:00 IST · 30m idle unload off-hours</div>
               </div>
             </div>
             <div class="card-p" style="display:flex;flex-direction:column;gap:8px">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
                 <div>
-                  <div style="font-weight:600">PP-OCRv5 Devanagari (Hindi + English)</div>
-                  <div class="mono" style="font-size:12px;color:var(--text-muted)">engine: local · model: ppocr_v5_devanagari</div>
+                  <div style="font-weight:600">Indra OCR (Hindi + English)</div>
+                  <div class="mono" style="font-size:12px;color:var(--text-muted)">engine: indra · threads: 1 · default</div>
                 </div>
-                <span class="pill green">offline</span>
+                <span class="pill green" id="eng-status-indra">enabled</span>
               </div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
                 <div>
                   <div style="font-weight:600">PP-OCRv5 English</div>
                   <div class="mono" style="font-size:12px;color:var(--text-muted)">engine: local_en · model: ppocr_v5_en</div>
                 </div>
-                <span class="pill green">offline</span>
+                <span class="pill" id="eng-status-local-en">lazy fallback</span>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+                <div>
+                  <div style="font-weight:600">PP-OCRv5 Devanagari (Hindi + English)</div>
+                  <div class="mono" style="font-size:12px;color:var(--text-muted)">engine: local · model: ppocr_v5_devanagari</div>
+                </div>
+                <span class="pill" id="eng-status-local-hi">lazy fallback</span>
               </div>
             </div>
           </div>
@@ -828,6 +882,25 @@ tr:last-child td{border-bottom:none}
     <button class="btn btn-primary" id="add-user-key-btn" type="button">Create Key</button>
   </div>
 </div>
+
+<nav class="mobile-nav" id="mobile-nav" aria-label="Mobile navigation">
+  <button class="mnav-btn active" id="mnav-overview" data-tab="overview" type="button">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+    <span>Overview</span>
+  </button>
+  <button class="mnav-btn" id="mnav-routing" data-tab="routing" type="button">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 6h6M6 9v5a4 4 0 0 0 4 4h5"/></svg>
+    <span>Routing</span>
+  </button>
+  <button class="mnav-btn" id="mnav-keys" data-tab="keys" type="button">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+    <span>Keys</span>
+  </button>
+  <button class="mnav-btn" id="mnav-usage" data-tab="usage" type="button">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg>
+    <span>Usage</span>
+  </button>
+</nav>
 
 <div class="toast" id="message" role="status" aria-live="polite"></div>
 <script src="/admin/app.js" defer></script>

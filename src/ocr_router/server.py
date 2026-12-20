@@ -298,6 +298,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "force_local_only": False,
     "smart_routing": True,
     "cache_enabled": False,
+    "indra_enabled": True,
     "local_en_enabled": True,
     "local_hi_enabled": True,
     "default_local_lang": "en",
@@ -762,6 +763,7 @@ class Database:
         out["force_local_only"] = parse_bool(raw.get("force_local_only", "false"))
         out["smart_routing"] = parse_bool(raw.get("smart_routing", "true"))
         out["cache_enabled"] = parse_bool(raw.get("cache_enabled", "false"))
+        out["indra_enabled"] = parse_bool(raw.get("indra_enabled", "true"))
         out["local_en_enabled"] = parse_bool(raw.get("local_en_enabled", "true"))
         out["local_hi_enabled"] = parse_bool(raw.get("local_hi_enabled", "true"))
         def_loc = (raw.get("default_local_lang") or "en").strip().lower()
@@ -1505,32 +1507,45 @@ local_manager = SingleWorkerEngineManager(
 async def _run_local_with_fallback(
     img: Image.Image, target: str, settings: dict[str, Any]
 ) -> dict[str, Any]:
-    """Run requested local engine in the single worker; fall back from indra to Paddle if needed."""
+    """Run requested local engine in the single worker; fall back cleanly if disabled/unavailable."""
+    indra_ok = bool(settings.get("indra_enabled", True))
+    en_ok = bool(settings.get("local_en_enabled", True))
+    hi_ok = bool(settings.get("local_hi_enabled", True))
+    def_lang = str(settings.get("default_local_lang") or "en").lower()
+
+    fb_order: list[str] = []
+    if def_lang == "hi":
+        if hi_ok:
+            fb_order.append("local")
+        if en_ok:
+            fb_order.append("local_en")
+    else:
+        if en_ok:
+            fb_order.append("local_en")
+        if hi_ok:
+            fb_order.append("local")
+
+    if target == "indra" and not indra_ok:
+        if not fb_order:
+            raise HTTPException(
+                status_code=503,
+                detail="All local OCR engines (indra, local_en, local) are disabled in settings",
+            )
+        target = fb_order[0]
+        fb_order = fb_order[1:]
+
     try:
         return await local_manager.run_local(img, target)
     except HTTPException as primary_exc:
-        if target != "indra":
+        if target != "indra" and not fb_order:
             raise
-        # Lazy fallback to PaddleOCR only if Indra fails/unavailable.
-        fb_order = []
-        def_lang = str(settings.get("default_local_lang") or "en").lower()
-        en_ok = bool(settings.get("local_en_enabled", True))
-        hi_ok = bool(settings.get("local_hi_enabled", True))
-        if def_lang == "hi":
-            if hi_ok:
-                fb_order.append("local")
-            if en_ok:
-                fb_order.append("local_en")
-        else:
-            if en_ok:
-                fb_order.append("local_en")
-            if hi_ok:
-                fb_order.append("local")
         for fb in fb_order:
+            if fb == target:
+                continue
             try:
-                log.info("Indra unavailable (%s); falling back to %s", primary_exc.detail, fb)
+                log.info("Local engine %s unavailable (%s); falling back to %s", target, primary_exc.detail, fb)
                 res = await local_manager.run_local(img, fb)
-                res["fallback_from"] = "indra"
+                res["fallback_from"] = target
                 return res
             except HTTPException:
                 continue
@@ -3213,9 +3228,38 @@ async def cors_and_security_middleware(request: Request, call_next):
     return resp
 
 
+def _host_ram_mb() -> dict[str, float | None]:
+    total_kb = avail_kb = None
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            for ln in f:
+                if ln.startswith("MemTotal:"):
+                    total_kb = int(ln.split()[1])
+                elif ln.startswith("MemAvailable:"):
+                    avail_kb = int(ln.split()[1])
+                if total_kb is not None and avail_kb is not None:
+                    break
+    except Exception:
+        return {"total_ram_mb": None, "available_ram_mb": None, "used_ram_mb": None, "used_ram_pct": None}
+    if not total_kb or avail_kb is None:
+        return {"total_ram_mb": None, "available_ram_mb": None, "used_ram_mb": None, "used_ram_pct": None}
+    total_mb = round(total_kb / 1024.0, 1)
+    avail_mb = round(avail_kb / 1024.0, 1)
+    used_mb = round(max(0.0, total_mb - avail_mb), 1)
+    pct = round((used_mb / total_mb) * 100.0, 1) if total_mb > 0 else 0.0
+    return {
+        "total_ram_mb": total_mb,
+        "available_ram_mb": avail_mb,
+        "used_ram_mb": used_mb,
+        "used_ram_pct": pct,
+    }
+
+
 def _available_engines() -> list[str]:
     s = db.get_settings()
-    engines: list[str] = ["indra"]
+    engines: list[str] = []
+    if s.get("indra_enabled", True):
+        engines.append("indra")
     if s.get("local_en_enabled", True):
         engines.append("local_en")
     if s.get("local_hi_enabled", True):
@@ -3233,11 +3277,14 @@ def _available_engines() -> list[str]:
 def build_health() -> dict[str, Any]:
     now = now_ist()
     settings = db.get_settings()
+    load_avg = os.getloadavg()
+    ram = _host_ram_mb()
     return {
         "status": "ok",
         "mode": "on_demand",
         "local_time_ist": now.strftime("%Y-%m-%d %H:%M:%S %Z"),
-        "load_5m": round(float(os.getloadavg()[1]), 2),
+        "load_1m": round(float(load_avg[0]), 2),
+        "load_5m": round(float(load_avg[1]), 2),
         "active_threads": 1,
         "onnx_threads": 1,
         "local_model": "indra_ocr",
@@ -3246,6 +3293,9 @@ def build_health() -> dict[str, Any]:
             "local_en": LOCAL_MODEL_EN,
             "local": LOCAL_MODEL_NAME,
         },
+        "indra_enabled": bool(settings.get("indra_enabled", True)),
+        "local_en_enabled": bool(settings.get("local_en_enabled", True)),
+        "local_hi_enabled": bool(settings.get("local_hi_enabled", True)),
         "loaded_engines": local_manager.loaded_names(),
         "worker_rss_mb": round(local_manager.worker_rss_mb(), 1),
         "warm_hours_active": local_manager.is_warm_hours(),
@@ -3253,6 +3303,7 @@ def build_health() -> dict[str, Any]:
         "offhours_idle_unload_sec": local_manager.offhours_idle_unload_sec,
         "available_engines": _available_engines(),
         "rss_mb": round(current_rss_mb(), 1),
+        **ram,
         "uptime_s": int(time.monotonic() - START_TIME),
         "cache_count": cache.count(),
         "pause_public_ocr": settings["pause_public_ocr"],
@@ -3286,7 +3337,9 @@ async def capabilities_route(request: Request) -> dict[str, Any]:
         for p in db.list_providers(enabled_only=True)
     ]
     s_caps = settings
-    engines = ["auto", "indra"]
+    engines = ["auto"]
+    if s_caps.get("indra_enabled", True):
+        engines.append("indra")
     if s_caps.get("local_en_enabled", True):
         engines.append("local_en")
     if s_caps.get("local_hi_enabled", True):
@@ -4664,6 +4717,7 @@ async def admin_update_settings(request: Request) -> dict[str, Any]:
         "force_local_only",
         "smart_routing",
         "cache_enabled",
+        "indra_enabled",
         "local_en_enabled",
         "local_hi_enabled",
     ):
@@ -4743,11 +4797,37 @@ async def admin_update_settings(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="No supported settings fields")
     db.update_settings(updates)
     log.info("Admin updated settings: %s", ", ".join(sorted(updates.keys())))
+    if "indra_enabled" in updates and not updates["indra_enabled"]:
+        local_manager._unload_sync("indra", "disabled_in_settings")
     if "local_en_enabled" in updates and not updates["local_en_enabled"]:
         local_manager._unload_sync("local_en", "disabled_in_settings")
     if "local_hi_enabled" in updates and not updates["local_hi_enabled"]:
         local_manager._unload_sync("local", "disabled_in_settings")
     return {"ok": True, "settings": db.get_settings()}
+
+
+@app.post("/admin/api/worker/unload")
+async def admin_unload_worker(request: Request) -> dict[str, Any]:
+    require_admin(request)
+    engine: str | None = None
+    try:
+        raw = await request.body()
+        if raw:
+            data = json.loads(raw.decode("utf-8"))
+            if isinstance(data, dict) and data.get("engine"):
+                engine = str(data["engine"]).strip().lower()
+    except Exception:
+        pass
+    async with local_manager._lock:
+        stopped = await asyncio.to_thread(local_manager._unload_sync, engine, "manual_admin_unload")
+    return {
+        "ok": True,
+        "stopped": stopped,
+        "loaded_engines": local_manager.loaded_names(),
+        "worker_rss_mb": round(local_manager.worker_rss_mb(), 1),
+        "rss_mb": round(current_rss_mb(), 1),
+        **_host_ram_mb(),
+    }
 
 
 @app.get("/admin/api/user-keys")
