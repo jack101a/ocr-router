@@ -1507,11 +1507,23 @@ local_manager = SingleWorkerEngineManager(
 async def _run_local_with_fallback(
     img: Image.Image, target: str, settings: dict[str, Any]
 ) -> dict[str, Any]:
-    """Run requested local engine in the single worker; fall back cleanly if disabled/unavailable."""
+    """Run requested local engine in the single worker; strictly respect enable/disable flags."""
     indra_ok = bool(settings.get("indra_enabled", True))
     en_ok = bool(settings.get("local_en_enabled", True))
     hi_ok = bool(settings.get("local_hi_enabled", True))
     def_lang = str(settings.get("default_local_lang") or "en").lower()
+
+    enabled_map = {
+        "indra": indra_ok,
+        "local_en": en_ok,
+        "local": hi_ok,
+    }
+    if target in enabled_map and not enabled_map[target]:
+        # Strictly refuse to spawn a disabled engine even when explicitly requested.
+        raise HTTPException(
+            status_code=503,
+            detail=f"Local OCR engine '{target}' is disabled in admin settings",
+        )
 
     fb_order: list[str] = []
     if def_lang == "hi":
@@ -1525,22 +1537,11 @@ async def _run_local_with_fallback(
         if hi_ok:
             fb_order.append("local")
 
-    if target == "indra" and not indra_ok:
-        if not fb_order:
-            raise HTTPException(
-                status_code=503,
-                detail="All local OCR engines (indra, local_en, local) are disabled in settings",
-            )
-        target = fb_order[0]
-        fb_order = fb_order[1:]
-
     try:
         return await local_manager.run_local(img, target)
     except HTTPException as primary_exc:
-        if target != "indra" and not fb_order:
-            raise
         for fb in fb_order:
-            if fb == target:
+            if fb == target or not enabled_map.get(fb, False):
                 continue
             try:
                 log.info("Local engine %s unavailable (%s); falling back to %s", target, primary_exc.detail, fb)

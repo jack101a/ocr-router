@@ -484,7 +484,7 @@ tr:last-child td{border-bottom:none}
           <div class="card">
             <div class="card-head">
               <div>
-                <div class="card-title"><span class="live-dot" aria-hidden="true"></span>Host Runtime &amp; Live RAM</div>
+                <div class="card-title"><span class="live-dot" aria-hidden="true"></span>OCR Router RAM &amp; Runtime</div>
                 <div class="card-desc" id="host-uptime-desc">—</div>
               </div>
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
@@ -494,16 +494,16 @@ tr:last-child td{border-bottom:none}
             </div>
             <div class="card-p meter-list">
               <div class="meter-row">
-                <div class="meter-top"><span>Host RAM Used</span><span id="host-ram-val">—</span></div>
-                <div class="meter-track"><div class="meter-fill" id="host-ram-bar" style="width:0%"></div></div>
+                <div class="meter-top"><span><strong>This Project Total RAM</strong> (Gateway + Worker)</span><span id="app-ram-val" style="font-weight:700">—</span></div>
+                <div class="meter-track"><div class="meter-fill" id="app-ram-bar" style="width:0%"></div></div>
+              </div>
+              <div class="meter-row">
+                <div class="meter-top"><span>Gateway Process RSS</span><span id="rss-val">—</span></div>
+                <div class="meter-track"><div class="meter-fill" id="rss-bar" style="width:0%"></div></div>
               </div>
               <div class="meter-row">
                 <div class="meter-top"><span>Active Worker RSS</span><span id="worker-rss-val">—</span></div>
                 <div class="meter-track"><div class="meter-fill" id="worker-rss-bar" style="width:0%"></div></div>
-              </div>
-              <div class="meter-row">
-                <div class="meter-top"><span>Gateway RSS</span><span id="rss-val">—</span></div>
-                <div class="meter-track"><div class="meter-fill" id="rss-bar" style="width:0%"></div></div>
               </div>
               <div class="meter-row">
                 <div class="meter-top"><span>CPU Load (1m / 5m)</span><span id="load-val">—</span></div>
@@ -515,7 +515,7 @@ tr:last-child td{border-bottom:none}
                   <div class="meter-stat-v" id="ram-val">—</div>
                 </div>
                 <div class="meter-stat">
-                  <div class="meter-stat-k">Available Host RAM</div>
+                  <div class="meter-stat-k">System Free (Context)</div>
                   <div class="meter-stat-v" id="avail-ram-val">—</div>
                 </div>
               </div>

@@ -661,29 +661,28 @@ function renderOverview() {
   }
 
   const totalRam = Number(h.total_ram_mb);
-  const usedRam = Number(h.used_ram_mb);
   const availRam = Number(h.available_ram_mb);
-  const usedPct = Number(h.used_ram_pct);
-  const hostRamVal = $("host-ram-val");
-  const hostRamBar = $("host-ram-bar");
-  if (hostRamVal && hostRamBar) {
-    if (Number.isFinite(totalRam) && totalRam > 0 && Number.isFinite(usedRam)) {
-      hostRamVal.textContent = Math.round(usedRam) + " / " + Math.round(totalRam) + " MB (" + usedPct.toFixed(0) + "%)";
-      const pct = Math.min(100, Math.max(2, Math.round(usedPct)));
-      hostRamBar.style.width = pct + "%";
-      hostRamBar.className = "meter-fill " + (pct >= 85 ? "crit" : pct >= 68 ? "warn" : "ok");
-    } else {
-      hostRamVal.textContent = "—";
-      hostRamBar.style.width = "0%";
-      hostRamBar.className = "meter-fill";
-    }
-  }
-  const availVal = $("avail-ram-val");
-  if (availVal) {
-    availVal.textContent = Number.isFinite(availRam) ? Math.round(availRam) + " MB free" : "—";
+  const wrss = Number(h.worker_rss_mb);
+  const rss = Number(h.rss_mb);
+  const appRam = (Number.isFinite(rss) ? rss : 0) + (Number.isFinite(wrss) ? wrss : 0);
+
+  const appRamVal = $("app-ram-val");
+  const appRamBar = $("app-ram-bar");
+  if (appRamVal && appRamBar) {
+    appRamVal.textContent = appRam.toFixed(1) + " MB";
+    // Scale bar against 1024 MB typical VPS budget for this service
+    const pct = Math.min(100, Math.max(3, Math.round((appRam / 1024) * 100)));
+    appRamBar.style.width = pct + "%";
+    appRamBar.className = "meter-fill " + (appRam >= 750 ? "crit" : appRam >= 450 ? "warn" : "ok");
   }
 
-  const wrss = Number(h.worker_rss_mb);
+  const availVal = $("avail-ram-val");
+  if (availVal) {
+    availVal.textContent = (Number.isFinite(availRam) && Number.isFinite(totalRam))
+      ? Math.round(availRam) + " / " + Math.round(totalRam) + " MB"
+      : (Number.isFinite(availRam) ? Math.round(availRam) + " MB free" : "—");
+  }
+
   const wrssVal = $("worker-rss-val");
   const wrssBar = $("worker-rss-bar");
   const loaded = new Set((h.loaded_engines || []).filter(isLocalEngine));
@@ -691,7 +690,7 @@ function renderOverview() {
     const activeName = loaded.size ? Array.from(loaded).join(", ") : "";
     wrssVal.textContent = (Number.isFinite(wrss) && wrss > 0)
       ? wrss.toFixed(1) + " MB" + (activeName ? " (" + activeName + ")" : "")
-      : "0 MB (unloaded)";
+      : "0.0 MB (unloaded)";
     wrssBar.style.width = (Number.isFinite(wrss) && wrss > 0)
       ? Math.min(100, Math.max(4, Math.round((wrss / 750) * 100))) + "%"
       : "0%";
@@ -699,7 +698,6 @@ function renderOverview() {
   const unloadBtn = $("unload-worker-btn");
   if (unloadBtn) unloadBtn.disabled = loaded.size === 0;
 
-  const rss = Number(h.rss_mb);
   $("rss-val").textContent = Number.isFinite(rss) ? rss.toFixed(1) + " MB" : "—";
   $("rss-bar").style.width = Number.isFinite(rss) ? Math.min(100, Math.max(4, Math.round((rss / 500) * 100))) + "%" : "0%";
 
