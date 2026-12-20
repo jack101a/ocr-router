@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parents[1]
 ENV_FILE = BASE_DIR / ".env"
 BWRAP = shutil.which("bwrap") or "/usr/bin/bwrap"
 
@@ -194,10 +194,10 @@ def run_server() -> None:
     _ensure_private_file(journal)
     _ensure_private_dir(BASE_DIR / ".spool")
 
-    for required_dir in ("python", "venv", "models"):
+    for required_dir in ("python", "venv", "models", "src"):
         if not (BASE_DIR / required_dir).is_dir():
             _die(f"required runtime directory missing: {BASE_DIR / required_dir}")
-    for required_file in ("ocr_router_server.py", "security_utils.py", "triage.py", "spatial.py", "admin_dashboard.html", "admin_dashboard.js"):
+    for required_file in ("src/ocr_router/server.py", "src/ocr_router/static/admin/index.html", "src/ocr_router/static/admin/app.js"):
         if not (BASE_DIR / required_file).is_file():
             _die(f"required runtime file missing: {BASE_DIR / required_file}")
 
@@ -209,22 +209,21 @@ def run_server() -> None:
     for part in parts[1:]:
         prefix = prefix / part
         args.extend(["--dir", str(prefix)])
-    for sub in ("python", "venv", "models"):
+    for sub in ("python", "venv", "models", "src"):
         src = str(BASE_DIR / sub)
-        args.extend(["--ro-bind", src, src])
-    for filename in ("ocr_router_server.py", "security_utils.py", "triage.py", "spatial.py", "admin_dashboard.html", "admin_dashboard.js"):
-        src = str(BASE_DIR / filename)
         args.extend(["--ro-bind", src, src])
     args.extend(["--bind", str(router_db), str(router_db)])
     args.extend(["--bind", str(journal), str(journal)])
     args.extend(["--bind", str(BASE_DIR / ".spool"), str(BASE_DIR / ".spool")])
+    env["PYTHONPATH"] = str(BASE_DIR / "src")
     args.extend(
         [
             "--chdir",
             str(BASE_DIR),
             str(BASE_DIR / "venv" / "bin" / "python"),
             "-u",
-            str(BASE_DIR / "ocr_router_server.py"),
+            "-m",
+            "ocr_router.server",
         ]
     )
     os.execvpe(BWRAP, args, env)

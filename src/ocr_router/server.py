@@ -1,23 +1,11 @@
 #!/usr/bin/env python3
-"""API-First OCR Router Server v3 + basic functional Admin Dashboard.
+"""API-First OCR Router Server v4.0 + Admin Dashboard.
 
-Temporary deployment. Binds strictly to 127.0.0.1:8787. All state lives inside
-its own folder (tmp-ocr-router/). CPU-only, 1-thread local RapidOCR PP-OCRv5
-Devanagari + English models with on-demand loading, idle unload and malloc_trim.
+Universal OCR gateway with Indra OCR (1-CPU subprocess worker) as the default
+local engine, lazy PaddleOCR EN/HI fallback, and optional cloud vision routing.
 """
 
 from __future__ import annotations
-
-# Permanent 1-thread local mode: must be set BEFORE importing numpy/onnxruntime/rapidocr.
-import os
-
-for _thread_env in (
-    "OMP_NUM_THREADS",
-    "OPENBLAS_NUM_THREADS",
-    "MKL_NUM_THREADS",
-    "NUMEXPR_NUM_THREADS",
-):
-    os.environ[_thread_env] = "1"
 
 import asyncio
 import base64
@@ -28,6 +16,7 @@ import hmac
 import io
 import json
 import logging
+import os
 import re
 import secrets
 import signal
@@ -45,7 +34,18 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-BASE_DIR = Path(__file__).resolve().parent
+# Permanent 1-thread mode: must be set BEFORE importing numpy/onnxruntime/cv2.
+for _thread_env in (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+):
+    os.environ[_thread_env] = "1"
+
+BASE_DIR = Path(__file__).resolve().parents[2]
+PKG_DIR = Path(__file__).resolve().parent
+STATIC_ADMIN_DIR = PKG_DIR / "static" / "admin"
 MODELS_DIR = BASE_DIR / "models"
 SPOOL_DIR = BASE_DIR / ".spool"
 SPOOL_DIR.mkdir(parents=True, exist_ok=True)
@@ -314,9 +314,9 @@ from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response  # noqa: E402
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps  # noqa: E402
 
-import security_utils  # noqa: E402
-import spatial  # noqa: E402
-import triage  # noqa: E402
+from ocr_router import security as security_utils  # noqa: E402
+from ocr_router.engines.registry import SingleWorkerEngineManager  # noqa: E402
+from ocr_router.vision import spatial, triage  # noqa: E402
 
 KEY_CIPHER = security_utils.KeyCipher(os.environ.get('DB_ENC_KEY') or CFG.session_secret)
 _SHARED_HTTP_CLIENT: Any = None
@@ -1492,7 +1492,49 @@ class LocalEngineManager:
             self._unload_sync(name, "shutdown")
 
 
-local_manager = LocalEngineManager(CFG.local_idle_unload_sec)
+local_manager = SingleWorkerEngineManager(
+    models_dir=MODELS_DIR,
+    warm_start_hour=_int_env("WARM_START_HOUR", 10),
+    warm_end_hour=_int_env("WARM_END_HOUR", 20),
+    offhours_idle_unload_sec=_int_env("OFFHOURS_IDLE_UNLOAD_SEC", 1800),
+    warm_tz=CFG.warm_tz,
+    src_dir=PKG_DIR.parent,
+)
+
+
+async def _run_local_with_fallback(
+    img: Image.Image, target: str, settings: dict[str, Any]
+) -> dict[str, Any]:
+    """Run requested local engine in the single worker; fall back from indra to Paddle if needed."""
+    try:
+        return await local_manager.run_local(img, target)
+    except HTTPException as primary_exc:
+        if target != "indra":
+            raise
+        # Lazy fallback to PaddleOCR only if Indra fails/unavailable.
+        fb_order = []
+        def_lang = str(settings.get("default_local_lang") or "en").lower()
+        en_ok = bool(settings.get("local_en_enabled", True))
+        hi_ok = bool(settings.get("local_hi_enabled", True))
+        if def_lang == "hi":
+            if hi_ok:
+                fb_order.append("local")
+            if en_ok:
+                fb_order.append("local_en")
+        else:
+            if en_ok:
+                fb_order.append("local_en")
+            if hi_ok:
+                fb_order.append("local")
+        for fb in fb_order:
+            try:
+                log.info("Indra unavailable (%s); falling back to %s", primary_exc.detail, fb)
+                res = await local_manager.run_local(img, fb)
+                res["fallback_from"] = "indra"
+                return res
+            except HTTPException:
+                continue
+        raise primary_exc
 
 
 # ---------------------------------------------------------------------------
@@ -3173,11 +3215,11 @@ async def cors_and_security_middleware(request: Request, call_next):
 
 def _available_engines() -> list[str]:
     s = db.get_settings()
-    engines: list[str] = []
-    if s.get("local_hi_enabled", True):
-        engines.append("local")
+    engines: list[str] = ["indra"]
     if s.get("local_en_enabled", True):
         engines.append("local_en")
+    if s.get("local_hi_enabled", True):
+        engines.append("local")
     for prov in db.list_providers(enabled_only=True):
         slug = str(prov["slug"])
         if db.provider_enabled_count(slug) > 0:
@@ -3198,9 +3240,17 @@ def build_health() -> dict[str, Any]:
         "load_5m": round(float(os.getloadavg()[1]), 2),
         "active_threads": 1,
         "onnx_threads": 1,
-        "local_model": LOCAL_MODEL_NAME,
-        "local_models": {"local": LOCAL_MODEL_NAME, "local_en": LOCAL_MODEL_EN},
+        "local_model": "indra_ocr",
+        "local_models": {
+            "indra": "indra_ocr (default, threads=1)",
+            "local_en": LOCAL_MODEL_EN,
+            "local": LOCAL_MODEL_NAME,
+        },
         "loaded_engines": local_manager.loaded_names(),
+        "worker_rss_mb": round(local_manager.worker_rss_mb(), 1),
+        "warm_hours_active": local_manager.is_warm_hours(),
+        "warm_window_ist": f"{local_manager.warm_start_hour:02d}:00-{local_manager.warm_end_hour:02d}:00",
+        "offhours_idle_unload_sec": local_manager.offhours_idle_unload_sec,
         "available_engines": _available_engines(),
         "rss_mb": round(current_rss_mb(), 1),
         "uptime_s": int(time.monotonic() - START_TIME),
@@ -3221,7 +3271,7 @@ async def health() -> dict[str, Any]:
         "status": "ok",
         "mode": "on_demand",
         "service": "ocr-router",
-        "version": "3.2.0",
+        "version": "4.0.0",
         "local_time_ist": now_ist().strftime("%Y-%m-%d %H:%M:%S %Z"),
     }
 
@@ -3236,11 +3286,11 @@ async def capabilities_route(request: Request) -> dict[str, Any]:
         for p in db.list_providers(enabled_only=True)
     ]
     s_caps = settings
-    engines = ["auto"]
-    if s_caps.get("local_hi_enabled", True):
-        engines.append("local")
+    engines = ["auto", "indra"]
     if s_caps.get("local_en_enabled", True):
         engines.append("local_en")
+    if s_caps.get("local_hi_enabled", True):
+        engines.append("local")
     for p in providers:
         slug = p["slug"]
         if slug not in engines:
@@ -3252,7 +3302,7 @@ async def capabilities_route(request: Request) -> dict[str, Any]:
         cached_models = _models_cache.get("data") or {}
     cached_by_provider = cached_models.get("providers") if isinstance(cached_models, dict) else {}
     models_map: dict[str, list[str]] = {
-        "local": ["ppocr_v5_devanagari", "ppocr_v5_en"],
+        "local": ["indra_ocr", "ppocr_v5_en", "ppocr_v5_devanagari"],
     }
     for p in providers:
         slug = p["slug"]
@@ -3261,11 +3311,11 @@ async def capabilities_route(request: Request) -> dict[str, Any]:
     return {
         "ok": True,
         "service": "ocr-router",
-        "version": "3.2.0",
+        "version": "4.0.0",
         "max_images": 6,
         "engines": engines,
         "providers": providers,
-        "local_models": ["ppocr_v5_devanagari", "ppocr_v5_en"],
+        "local_models": ["indra_ocr", "ppocr_v5_en", "ppocr_v5_devanagari"],
         "models": models_map,
         "local_languages": ["auto", "hi", "en"],
         "preprocess_modes": ["auto", "none", "soft", "xerox"],
@@ -3761,6 +3811,8 @@ async def ocr_route(request: Request):
         and model_provider(requested_model, settings) is None
         and requested_model
         not in (
+            "indra",
+            "indra_ocr",
             "local",
             "local_hi",
             "local_en",
@@ -3773,7 +3825,16 @@ async def ocr_route(request: Request):
         raise HTTPException(status_code=400, detail=f"Unknown model: {requested_model}")
 
     enabled_provider_slugs = [str(p["slug"]) for p in db.list_providers(enabled_only=True)]
-    covered_engines = ["local", "local_hi", "local_en", "rapidocr_hi", "rapidocr_en", "auto"]
+    covered_engines = [
+        "indra",
+        "indra_ocr",
+        "local",
+        "local_hi",
+        "local_en",
+        "rapidocr_hi",
+        "rapidocr_en",
+        "auto",
+    ]
     for slug in enabled_provider_slugs:
         covered_engines.append(slug)
         if slug == "gemini":
@@ -3781,13 +3842,16 @@ async def ocr_route(request: Request):
     if engine not in covered_engines:
         raise HTTPException(status_code=400, detail=f"Unknown engine: {engine}")
     local_aliases = {
+        "indra_ocr": "indra",
         "rapidocr_hi": "local",
         "local_hi": "local",
         "rapidocr_en": "local_en",
     }
     if engine in local_aliases:
         engine = local_aliases[engine]
-    if requested_model in ("local", "local_hi", "rapidocr_hi", "ppocr_v5_devanagari"):
+    if requested_model in ("indra", "indra_ocr"):
+        requested_model, engine = None, "indra"
+    elif requested_model in ("local", "local_hi", "rapidocr_hi", "ppocr_v5_devanagari"):
         requested_model, engine = None, "local"
     elif requested_model in ("local_en", "rapidocr_en", "ppocr_v5_en"):
         requested_model, engine = None, "local_en"
@@ -3795,7 +3859,7 @@ async def ocr_route(request: Request):
     resolved_provider = model_provider(requested_model, settings) if requested_model else None
     local_only = (
         bool(settings["force_local_only"])
-        or engine in ("local", "local_en")
+        or engine in ("indra", "local", "local_en")
         or privacy == "local_only"
         or (requested_model is not None and resolved_provider is None)
     )
@@ -3924,23 +3988,23 @@ async def ocr_route(request: Request):
         "triage": triage_info,
     }
     if local_only:
-        local_lang = choose_local_lang(engine, language, custom_prompt)
-        if engine == "local_en":
-            local_lang = "en"
-        elif engine == "local" and language == "en":
-            local_lang = "en"
-        elif engine == "local":
-            local_lang = "hi"
+        if engine == "local_en" or (engine not in ("indra", "local") and language == "en"):
+            local_target = "local_en"
+        elif engine == "local" or (engine not in ("indra", "local_en") and language == "hi"):
+            local_target = "local"
+        else:
+            local_target = "indra"
         routing_info.update({
             "mode": "local_only",
+            "local_target": local_target,
             "reason": f"engine={engine} privacy={privacy} force_local_only={bool(settings['force_local_only'])} language={language}",
         })
-        result = await local_manager.run_local(img, local_lang)
+        result = await _run_local_with_fallback(img, local_target, settings)
         if extra_pil_images:
             parts_txt = [result.get("text", "")]
             all_lines = list(result.get("lines") or [])
             for ex_img in extra_pil_images:
-                ex_res = await local_manager.run_local(ex_img, local_lang)
+                ex_res = await _run_local_with_fallback(ex_img, local_target, settings)
                 if ex_res.get("text"):
                     parts_txt.append(ex_res["text"])
                 all_lines.extend(ex_res.get("lines") or [])
@@ -4018,14 +4082,14 @@ async def ocr_route(request: Request):
                 last_detail = exc.detail
                 log.info("Secondary model unavailable (%s); falling back to local", exc.detail)
                 result = None
-        # Offline last-resort fallback
+        # Offline last-resort fallback (Indra default -> lazy Paddle fallback)
         if result is None:
-            local_lang = choose_local_lang("auto", language, custom_prompt)
-            routing_info["local_lang"] = local_lang
+            local_target = "local_en" if language == "en" else "local" if language == "hi" else "indra"
+            routing_info["local_target"] = local_target
             if last_detail:
                 routing_info["fallback_reason"] = last_detail
             try:
-                result = await local_manager.run_local(img, local_lang)
+                result = await _run_local_with_fallback(img, local_target, settings)
             except HTTPException as exc:
                 msg = f"All cloud models failed ({last_detail or 'no enabled keys'}); {exc.detail}"
                 raise HTTPException(status_code=503, detail=msg)
@@ -4182,7 +4246,7 @@ async def _admin_json(request: Request) -> dict[str, Any]:
 
 @app.get("/admin")
 async def admin_page() -> HTMLResponse:
-    html_path = BASE_DIR / "admin_dashboard.html"
+    html_path = STATIC_ADMIN_DIR / "index.html"
     try:
         html = html_path.read_text(encoding="utf-8")
     except Exception:
@@ -4207,7 +4271,7 @@ async def admin_page() -> HTMLResponse:
 
 @app.get("/admin/app.js")
 async def admin_app_js() -> Response:
-    js_path = BASE_DIR / "admin_dashboard.js"
+    js_path = STATIC_ADMIN_DIR / "app.js"
     try:
         js = js_path.read_text(encoding="utf-8")
     except Exception:
@@ -4800,7 +4864,11 @@ async def admin_cache_clear(request: Request) -> dict[str, Any]:
     return {"ok": True, "cleared": cleared, "cache_count": cache.count()}
 
 
-if __name__ == "__main__":
+def main() -> None:
     import uvicorn
 
     uvicorn.run(app, host="127.0.0.1", port=8787, log_level="info")
+
+
+if __name__ == "__main__":
+    main()

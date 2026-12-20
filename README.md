@@ -1,85 +1,77 @@
-# OCR Router (OCR Gateway)
+# OCR Router v4.0
 
-Universal, API-first OCR gateway: a FastAPI server bound strictly to
-`127.0.0.1:8787` that extracts text from single or multi-image requests
-(up to 6 images per call) using on-demand offline OCR (RapidOCR PP-OCRv5,
-English and Devanagari+English, CPU-only ONNX) with automatic fallback to
-cloud vision/OCR models (Gemini, Gemma, NVIDIA NIM, Mistral, OpenRouter).
-Includes a hardened admin dashboard, SQLite-backed state with optional
-Fernet encryption at rest, API-key management, preset sync, and an
-optional Cloudflare quick tunnel helper.
+Universal, API-first OCR gateway: a lightweight FastAPI server bound strictly
+to `127.0.0.1:8787` supporting single- and multi-image extraction (up to 6
+images per call).
 
-Full API documentation: [`docs/OCR_GATEWAY.md`](docs/OCR_GATEWAY.md).
+- **Default local engine:** **Indra OCR** (`threads=1`, pinned to 1 CPU core)
+  — fast unified Hindi + English OCR with layout/Markdown & auto-orientation.
+- **On-demand fallback local engines:** **RapidOCR PP-OCRv5** (`local_en` &
+  `local` Devanagari) — stay completely unloaded (`0 MB`) unless explicitly
+  requested or Indra fails/is unavailable.
+- **Single-worker RAM guarantee:** Local OCR runs inside **at most one isolated
+  OS subprocess** at a time (never stacks engines). When swapping or unloading,
+  the old worker exits first so the Linux kernel reclaims 100% of its RAM.
+- **Warm-hours schedule (IST):** Keeps the active worker warm **10:00 AM – 8:00 PM IST**;
+  outside those hours it spawns on-demand and stops after **30 minutes** (`1800s`)
+  of inactivity.
+- **Cloud providers (optional):** Gemini, Gemma, NVIDIA NIM, Mistral, OpenRouter.
 
-## Layout
+API reference: [`docs/OCR_GATEWAY.md`](docs/OCR_GATEWAY.md).
 
-| Path | Purpose |
-|---|---|
-| `ocr_router_server.py` | FastAPI server: routing, local ONNX engines, cloud providers, multi-image `/ocr`, `/capabilities`, `/presets`, admin API |
-| `security_utils.py` | Fernet `enc:v1:` provider-key encryption at rest and SSRF validation for custom provider base URLs |
-| `triage.py` | Pre-flight image quality analysis, auto-orientation, deskew, soft/xerox cleanup, ignore-region masking, QR/barcode decoding |
-| `spatial.py` | Unified `0..1000` box normalization, reading-order sort, Gemini box JSON helper, regex entity detectors, merge modes |
-| `admin_dashboard.html` / `admin_dashboard.js` | Admin dashboard (strict CSP, anti-CSRF header, local model toggles & routing controls) |
-| `sandbox_runner.py` | Least-privilege launcher (bubblewrap): runs server/tunnel in sandboxes, passes one-way secret verifiers |
-| `bootstrap_tunnel.sh`, `hold_tunnel.sh`, `stop.sh` | Process management helpers |
-| `test_ocr_router.py`, `test_ocr_router_v2.py` | Test suites (v2 is the current one) |
-| `bench_hi.py`, `bench_quality.py`, `bench_v5.py` | Local-engine benchmarks |
-| `docs/OCR_GATEWAY.md` | Gateway API reference |
-| `ruff.toml`, `.editorconfig` | Code style / lint / formatting baseline |
-| `requirements.txt` | Pinned Python dependencies |
+## Repository Layout
 
-Not in git (see `.gitignore`): `venv/`, `.venv/`, `bin/`, `python/`,
-`models/`, `.uv-cache/`, `logs/`, `backups/`, `.spool/`, `router.db*`,
-`*.pid`, `*.log`, `.env`, `.env.*` (except `.env.example`).
+```text
+pyproject.toml              Package metadata & `ocr-router` console entrypoint
+requirements.txt            Pinned runtime + optional local engine dependencies
+ruff.toml / .editorconfig   Lint & formatting baseline
+docs/OCR_GATEWAY.md         REST API documentation
+src/ocr_router/
+  server.py                 FastAPI app, routing, SQLite, auth, admin API
+  security.py               Fernet enc:v1: key encryption & SSRF URL guard
+  engines/
+    worker.py               Isolated 1-CPU subprocess worker (Indra / Paddle)
+    registry.py             Single-worker lease, swap, warm-hours & idle TTL
+  vision/
+    triage.py               Quality analysis, auto-orient, deskew, QR/barcode
+    spatial.py              0..1000 boxes, reading order, entities, merge modes
+  static/admin/
+    index.html              Admin dashboard UI (strict CSP, anti-CSRF)
+    app.js                  Admin dashboard logic
+scripts/
+  sandbox_runner.py         bubblewrap least-privilege launcher
+  bootstrap_tunnel.sh       Cloudflare quick tunnel bootstrap
+  hold_tunnel.sh            Tunnel keepalive loop
+  stop.sh                   Stop server + tunnel cleanly
+tests/                      Unit & integration test suites
+benchmarks/                 Local OCR benchmarks
+```
 
 ## Setup
-
-Requires Python 3.11+ (3.12 recommended) and ONNX model files in `models/`
-(`det_ch_PP-OCRv5_mobile.onnx`, `cls_mobile.onnx`, `rec_en_v5_mobile.onnx`,
-`en_v5_dict.txt`, `rec_devanagari_v5_mobile.onnx`,
-`ppocrv5_devanagari_dict.txt`).
 
 ```bash
 python3 -m venv venv
 venv/bin/pip install -r requirements.txt
-cp .env.example .env   # then fill in real secrets; chmod 600 .env
+venv/bin/pip install --no-deps -e .
+cp .env.example .env   # fill in real secrets; chmod 600 .env
 ```
 
 ## Running
 
-Preferred (sandboxed, least privilege):
-
 ```bash
-venv/bin/python sandbox_runner.py server    # OCR server on 127.0.0.1:8787
-venv/bin/python sandbox_runner.py tunnel    # optional Cloudflare quick tunnel
-./stop.sh                                   # stop both
+# Direct (development)
+PYTHONPATH=src venv/bin/python -m ocr_router.server
+
+# Sandboxed (preferred on VPS, requires bubblewrap)
+venv/bin/python scripts/sandbox_runner.py server
+venv/bin/python scripts/sandbox_runner.py tunnel
+./scripts/stop.sh
 ```
 
-Direct (development):
-
-```bash
-venv/bin/python ocr_router_server.py
-```
-
-## Local Model Controls (On-Demand RAM)
-
-In `/admin` → **Routing & Prompt** (or `PATCH /admin/api/settings`):
-
-- `default_local_lang`: `"en"` (default — higher English accuracy, lower RAM) or `"hi"`
-- `local_en_enabled`: enable/disable `ppocr_v5_en`
-- `local_hi_enabled`: enable/disable `ppocr_v5_devanagari` (stays unloaded at 0 MB until explicitly requested via `engine=local` or `language=hi`; disabling immediately unloads it)
-
-## Tests & Verification
+## Testing & Verification
 
 ```bash
 curl http://127.0.0.1:8787/health
-venv/bin/python -m py_compile ocr_router_server.py security_utils.py triage.py spatial.py sandbox_runner.py
-venv/bin/python -m unittest test_ocr_router_v2.py
-```
-
-## Code Style
-
-```bash
-ruff format --check .
+PYTHONPATH=src venv/bin/python -m unittest tests/test_engine_registry.py
 ruff check .
 ```
